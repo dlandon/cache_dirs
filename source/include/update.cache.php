@@ -64,7 +64,7 @@ foreach ($new as $key => $value) {
 		case 'include':
 			$list = explode(',', $value);
 			foreach ($list as $insert) {
-				$options .= "-{$prefix[$key]} \"".str_replace([' ','[',']','(',')'],['\ ','\[','\]','\(','\)'], trim($insert))."\" ";
+				$options .= "-{$prefix[$key]} ".escapeshellarg(str_replace([' ','[',']','(',')'],['\ ','\[','\]','\(','\)'], trim($insert)))." ";
 			}
 			break;
 
