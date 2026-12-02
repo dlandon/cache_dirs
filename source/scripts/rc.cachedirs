@@ -4,7 +4,6 @@ plugin="dynamix.cache.dirs"
 script="cache_dirs"
 execute="/usr/local/emhttp/plugins/$plugin/scripts/$script"
 options="/etc/$script.conf"
-run="/tmp/$script.run"
 
 log() {
 	logger -t "$script" "$*"
@@ -14,6 +13,12 @@ start_cache_dirs() {
 	local rc=0
 	
 	if [[ -z $(pgrep -f "$execute") ]]; then
+		local run
+		if ! run=$(mktemp "/tmp/$script.run.XXXXXX"); then
+			log "$script failed to start (unable to create a temp file)"
+			return 1
+		fi
+
 		#
 		# Ensure folder names are properly quoted
 		#
