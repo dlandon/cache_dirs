@@ -25,14 +25,10 @@ if (!defined('DOCROOT')) {
 }
 
 define('CACHE_DIRS_CFG_FILE', CACHE_DIRS_PLUGIN."/".CACHE_DIRS_PLUGIN.".cfg");
-define('CACHE_DIRS_PHP_FILE', "plugins/".CACHE_DIRS_PLUGIN."/include/update.cache.php");
-define('CACHE_DIRS_CONFIG_FILE', "/etc/cache_dirs.conf");
+define('CACHE_DIRS_RC_FILE', "plugins/".CACHE_DIRS_PLUGIN."/scripts/rc.cachedirs");
 define('CACHE_DIRS_SCRIPT', DOCROOT."/plugins/".CACHE_DIRS_PLUGIN."/scripts/cache_dirs");
 
 $cfg    = parse_plugin_cfg(CACHE_DIRS_PLUGIN, false, INI_SCANNER_RAW);
-
-/* Strip slashes from the other field. */
-$cfg['other'] = stripcslashes($cfg['other']);
 
 $pools  = $pools ?? ['cache'];
 $search = ['/mnt/disk[0-9]*'];
@@ -89,9 +85,8 @@ if (is_file($lockfile)) {
 <div class="cache-settings">
 <form markdown="1" name="cache_settings" method="POST" action="/update.php" target="progressFrame" onsubmit="prepareCache(this)">
 <input type="hidden" name="#file" value="<?=CACHE_DIRS_CFG_FILE;?>">
-<input type="hidden" name="#include" value="<?=CACHE_DIRS_PHP_FILE;?>">
-<input type="hidden" name="#config" value="<?=CACHE_DIRS_CONFIG_FILE;?>">
-<input type="hidden" name="#prefix" value="minimum=m&maximum=M&include=i&log=l&diskIdleTimer=W&scanTimeoutIdle=X&scanTimeoutBusy=Y&scanTimeoutStable=Z&ulimit=U&cachePressure=p&minDepth=c">
+<input type="hidden" name="#command" value="<?=CACHE_DIRS_RC_FILE;?>">
+<input type="hidden" name="#arg[0]" value="apply">
 
 :cachedirs_info_plug:
 > Folder Caching
@@ -368,11 +363,11 @@ _(Advanced Options)_:
 </span>
 
 :cachedirs_user_defined_plug:
-> Specifies additional command-line options to pass directly to the `cache_dirs` script.
+> Specifies additional scanning options for the `cache_dirs` script. Enter options and arguments, using quotes around arguments with spaces.
 >
 > Most users should leave this field empty.
 >
-> Refer to the Unraid forum discussion or the `cache_dirs` script for additional options and usage examples. Advanced users may also specify the `-e` option here to exclude directories from being scanned.
+> Custom scan commands, custom find expressions, and standalone actions are available only from the command line. Use `-e` here if you need to exclude a directory.
 >
 > **Example:** Exclude `.Recycle.Bin`, `log`, and `temp` directories from being scanned:
 >

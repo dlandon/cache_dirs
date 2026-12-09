@@ -3,31 +3,191 @@
 plugin="dynamix.cache.dirs"
 script="cache_dirs"
 execute="/usr/local/emhttp/plugins/$plugin/scripts/$script"
-options="/etc/$script.conf"
-run="/tmp/$script.run"
+cfg_flash="/boot/config/plugins/$plugin/$plugin.cfg"
+cfg_default="/usr/local/emhttp/plugins/$plugin/default.cfg"
 
 log() {
 	logger -t "$script" "$*"
 }
 
+read_cache_dirs_settings() {
+	local cfg="$cfg_default"
+	local line key value
+	local rc=0
+
+	if [[ -e "$cfg_flash" ]]; then
+		cfg="$cfg_flash"
+	fi
+
+	if [[ -r "$cfg" ]]; then
+		while IFS= read -r line || [[ -n "$line" ]]; do
+			if [[ "$line" =~ ^([a-zA-Z][a-zA-Z0-9]*)=\"(.*)\"$ ]]; then
+				key="${BASH_REMATCH[1]}"
+				value="${BASH_REMATCH[2]}"
+				case "$key" in
+					service|cachePressure|suspend|shares|include|adaptive|minDepth|depth|diskIdleTimer|scanTimeoutIdle|scanTimeoutBusy|scanTimeoutStable|minimum|maximum|multithreaded|ulimit|log|other)
+						settings["$key"]="$value" ;;
+				esac
+			fi
+		done < "$cfg"
+	else
+		log "$script failed to read settings"
+		rc=1
+	fi
+
+	return "$rc"
+}
+
+append_other_options() {
+	local remaining="$1"
+	local whitespace='^[[:space:]]+'
+	local piece="^([^[:space:]'\"\\\\]+|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.)"
+	local part value="" have_word=0 rc=0
+	local opt OPTARG OPTIND=1
+	local -a words=()
+
+	#
+	# Split quoted arguments without interpreting shell expressions.
+	#
+	while [[ -n "$remaining" ]]; do
+		if [[ "$remaining" =~ $whitespace ]]; then
+			remaining="${remaining:"${#BASH_REMATCH[0]}"}"
+			if ((have_word)); then
+				words+=("$value")
+				value=""
+				have_word=0
+			fi
+		elif [[ "$remaining" =~ $piece ]]; then
+			part="${BASH_REMATCH[0]}"
+			remaining="${remaining:"${#part}"}"
+			case "$part" in
+				\"*) part="${part:1:-1}"; part="${part//\\\"/\"}" ;;
+				\'*) part="${part:1:-1}" ;;
+				\\*) part="${part:1}" ;;
+			esac
+			value+="$part"
+			have_word=1
+		else
+			log "$script failed to parse additional options"
+			rc=1
+			break
+		fi
+	done
+
+	if ((rc == 0 && have_word)); then
+		words+=("$value")
+	fi
+
+	#
+	# Limit saved options to scan settings. The CLI also has standalone
+	# actions and options for executing a custom scanner.
+	#
+	if ((rc == 0)); then
+		while getopts ':p:m:M:C:d:D:i:e:l:FszBbwuvSU:t:W:X:Y:ZT' opt "${words[@]}"; do
+			case "$opt" in
+				p|m|M|C|d|D|U|t|W|X|Y|Z)
+					if [[ "$OPTARG" =~ ^[0-9]+$ ]]; then
+						args+=("-$opt" "$((10#$OPTARG))")
+					else
+						rc=1
+					fi ;;
+				i|e)
+					args+=("-$opt" "$OPTARG") ;;
+				l)
+					if [[ "$OPTARG" == "on" || "$OPTARG" == "off" ]]; then
+						args+=(-l "$OPTARG")
+					else
+						rc=1
+					fi ;;
+				\?|:)
+					rc=1 ;;
+				*)
+					args+=("-$opt") ;;
+			esac
+			((rc == 0)) || break
+		done
+		if ((rc != 0 || OPTIND <= ${#words[@]})); then
+			log "$script failed to start (invalid or unsupported additional option)"
+			rc=1
+		fi
+	fi
+
+	return "$rc"
+}
+
 start_cache_dirs() {
 	local rc=0
-	
-	if [[ -z $(pgrep -f "$execute") ]]; then
-		#
-		# Ensure folder names are properly quoted
-		#
-		echo "$execute $(cat "$options") 2>/dev/null" > "$run"
-		source "$run"
-		rc=$?
+	local key value folder
+	local -a args=() folders=()
+	local -A settings=()
+	local -A numeric_options=(
+		[cachePressure]=-p [diskIdleTimer]=-W [scanTimeoutIdle]=-X
+		[scanTimeoutBusy]=-Y [scanTimeoutStable]=-Z [minimum]=-m
+		[maximum]=-M [ulimit]=-U
+	)
 
-		rm -f "$run"
+	if ! read_cache_dirs_settings; then
+		rc=1
+	elif [[ "${settings[service]}" == "1" && ( "$1" != "apply" || -n "${settings[include]}" ) ]]; then
+		if [[ -z $(pgrep -f "$execute") ]]; then
+			#
+			# Rebuild arguments from the saved settings, including on upgrade.
+			#
+			[[ "${settings[suspend]}" == "-S" ]] && args+=(-S)
+			[[ "${settings[shares]}" == "-u" ]] && args+=(-u)
+			[[ "${settings[multithreaded]}" == "-T" ]] && args+=(-T)
+			[[ -n "${settings[log]}" ]] && args+=(-l "${settings[log]}")
 
-		if ((rc != 0)); then
-			log "$script failed to start (exit code $rc)"
+			IFS=, read -r -a folders <<< "${settings[include]}"
+			for folder in "${folders[@]}"; do
+				if [[ -n "$folder" ]]; then
+					folder="${folder//\\/\\\\}"
+					folder="${folder//\[/\\[}"
+					folder="${folder//\]/\\]}"
+					args+=(-i "$folder")
+				fi
+			done
+
+			for key in cachePressure diskIdleTimer scanTimeoutIdle scanTimeoutBusy scanTimeoutStable minimum maximum ulimit minDepth depth; do
+				value="${settings[$key]}"
+				if [[ -n "$value" && ! "$value" =~ ^[0-9]+$ ]]; then
+					log "$script failed to start (invalid $key setting)"
+					rc=1
+					break
+				fi
+				if [[ -n "$value" && -n "${numeric_options[$key]}" ]]; then
+					args+=("${numeric_options[$key]}" "$((10#$value))")
+				fi
+			done
+
+			if ((rc == 0)); then
+				append_other_options "${settings[other]}"
+				rc=$?
+			fi
+
+			if ((rc == 0)); then
+				args+=(-z)
+				value="${settings[depth]:-0}"
+				if [[ "${settings[adaptive]}" == "1" ]]; then
+					key="${settings[minDepth]:-4}"
+					args+=(-C "$((10#$key))")
+					((10#$value > 0)) && args+=(-d "$((10#$value))")
+				else
+					args+=(-D "$((10#$value))")
+				fi
+
+				#
+				# Keep the background process from holding the WebGUI response open.
+				#
+				"$execute" "${args[@]}" </dev/null >/dev/null 2>&1
+				rc=$?
+				if ((rc != 0)); then
+					log "$script failed to start (exit code $rc)"
+				fi
+			fi
+		else
+			log "$script already running!"
 		fi
-	else
-		log "$script already running!"
 	fi
 
 	return "$rc"
@@ -64,7 +224,7 @@ restart_cache_dirs() {
 
 	if [ "$rc" -eq 0 ]; then
 		sleep 2
-		start_cache_dirs
+		start_cache_dirs "$1"
 		rc=$?
 	fi
 
@@ -73,15 +233,15 @@ restart_cache_dirs() {
 
 case "$1" in
 	start)
-		start_cache_dirs ;;
+		start_cache_dirs "$1" ;;
 
 	stop)
 		stop_cache_dirs ;;
 
-	restart)
-		restart_cache_dirs ;;
+	restart|apply)
+		restart_cache_dirs "$1" ;;
 
 	*)
-		log "Usage: $(basename "$0") start|stop|restart"
+		log "Usage: $(basename "$0") start|stop|restart|apply"
 		;;
 esac
