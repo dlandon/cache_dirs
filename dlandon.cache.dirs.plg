@@ -2,13 +2,13 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name		"dynamix.cache.dirs">
 <!ENTITY author		"dlandon">
-<!ENTITY version	"2026.11.21">
+<!ENTITY version	"2026.12.09">
 <!ENTITY launch		"Settings/FolderCachingSettings">
 <!ENTITY gitURL		"https://raw.githubusercontent.com/&author;/cache_dirs/master">
 <!ENTITY pluginURL	"&gitURL;/&author;.cache.dirs.plg">
 <!ENTITY source		"/boot/config/plugins/&name;/&name;">
 <!ENTITY supportURL	"http://forums.unraid.net/index.php?topic=36543.0">
-<!ENTITY MD5		"5f1bd069bc8f9e6dfa2499209fea79c5">
+<!ENTITY MD5		"65ec1906ce1a265aa662c4c6b0367971">
 ]>
 
 <PLUGIN	name="&name;"
@@ -22,6 +22,13 @@
 <CHANGES>
 ##&name;
 ###&version;
+- Fix: Pass saved settings directly to Cache Dirs as arguments, including on the first startup after a plugin upgrade.
+- Fix: Check folder selections on array disks and pools without eval, while preserving wildcard matching.
+- Fix: Handle share names with spaces during directory scans and file counts.
+- Fix: Prevent the Unraid progress indicator from staying active after enabling Cache Dirs in Settings.
+- Fix: Limit the Other field to supported scan options. Custom scan commands and find expressions remain available from the command line.
+
+###2026.11.21
 - Fix: Detect array disk activity using kernel I/O counters, including on Unraid versions that no longer report `rdevLastIO`.
 - Fix: Treat missing I/O samples as unknown so adaptive scanning does not assume the disks are idle.
 - Fix: Preserve scan failure status and prevent incomplete scans from increasing the adaptive scan depth.
