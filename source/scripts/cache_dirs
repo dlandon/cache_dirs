@@ -128,9 +128,11 @@
 #                Treat missing I/O samples as unknown idle time.
 #                Preserve scan failures and exclude incomplete scans from adaptive depth increases.
 #                Wait the configured maximum interval before retrying an incomplete scan at minimum or fixed depth.
+#
+# Version 2.3.2  Check directory patterns without eval and preserve spaces in share names during scans and file counts.
 # dlandon
 ####################################################################################
-version=2.3.1
+version=2.3.2
 
 program_name=$(basename "$0")
 arg_count=$#
@@ -454,10 +456,19 @@ if (( do_print_file_counts == 1 )) ; then
   else
     echo "Computing number of files"
   fi
-  for share_dir in $dir_list
-  do
-    echo $share_dir: $(find $array/$share_dir $(echo $pools|tr ' ' '\n'|awk '{print $1"/$share_dir"}') $depth_arg 2>/dev/null | wc -l )
-  done
+  #
+  # Keep each matching path intact when counting entries across disks and pools.
+  #
+  while IFS= read -r share_dir; do
+    [[ -n "$share_dir" ]] || continue
+
+    scan_paths=()
+    for disk in $array $pools; do
+      scan_paths+=("$disk/$share_dir")
+    done
+
+    printf '%s: %s\n' "$share_dir" "$(find "${scan_paths[@]}" $depth_arg 2>/dev/null | wc -l)"
+  done <<< "$dir_list"
   exit 0
 fi
 
@@ -709,8 +720,9 @@ do_deep_scan() {
     {
 		worker_status=0
 
-      for share_dir in $dir_list
+      while IFS= read -r share_dir
       do
+        [[ -n "$share_dir" ]] || continue
         dir_to_scan="$i/$share_dir"
         # if lockfile removed, then don't do new finds
         [ ! -f "$lockfile" ] && log "breaking scan due to exit request: ${dir_to_scan}" && continue
@@ -739,7 +751,7 @@ do_deep_scan() {
 			worker_status=124
 			break
 		fi
-      done
+      done <<< "$dir_list"
 		exit "$worker_status"
     } &
     children_pids+=("$!")
@@ -757,8 +769,9 @@ do_deep_scan() {
     i="/mnt/user"
     # Note the we scan the user share sequentially to avoid running multiple scans on the same disk at a time where as the disks above are scanned concurrently
     ############################## Copied Above ############################## (ie. don't edit without copying)
-    for share_dir in $dir_list
+    while IFS= read -r share_dir
     do
+      [[ -n "$share_dir" ]] || continue
       dir_to_scan="$i/$share_dir"
       # if lockfile removed, then don't do new finds
       [ ! -f "$lockfile" ] && log "breaking scan due to exit request: ${dir_to_scan}" && continue
@@ -787,7 +800,7 @@ do_deep_scan() {
 		LAST_EXIT_CODE=124
 		break
 	fi
-    done
+    done <<< "$dir_list"
     ############################## Copied Above END ##############################
     timepassed_user_total=$(( ($(date +%s%N) - current_time_nano_disks_done) / NANO_PR_MS ))
     logline_deep_scan_detailed_info=" (disks $(($timepassed_disks_total/1000))s + user $(($timepassed_user_total/1000))s)"
@@ -823,13 +836,14 @@ count_files() {
   [ "$1" -ne "$maxDepthUnbounded" ] && depth_arg="-maxdepth $1"
   totalCount=0
   for i in $array $pools; do
-    for share_dir in $dir_list ; do
+    while IFS= read -r share_dir; do
+      [[ -n "$share_dir" ]] || continue
       dir_to_scan="$i/$share_dir"
       if [ -d "$dir_to_scan" ] ; then
-        local thisDirCount=$(find $dir_to_scan -type f $depth_arg | wc -l)
+        local thisDirCount=$(find "$dir_to_scan" -type f $depth_arg | wc -l)
         totalCount=$((totalCount+thisDirCount))
       fi
-    done
+    done <<< "$dir_list"
   done
   echo "$totalCount"
 }
@@ -935,10 +949,18 @@ fi
 logLostCacheHeader
 logCsvHeader
 
+#
+# Check directory patterns on array disks and pools without evaluating them as shell code.
+#
 a=0
 while test $a -lt $exclude_array_count
 do
-  list=$(eval ls $array/"${exclude_array[$a]}" $(echo $pools|tr ' ' '\n'|awk '{print $1"\"/${exclude_array[$a]}\""}') 2>/dev/null)
+  list=""
+  for d in $array $pools; do
+    if list=$(compgen -G "$d/${exclude_array[$a]}"); then
+      break
+    fi
+  done
   if [ "$list" = "" ] ; then
     syslogerror "ERROR: excluded directory '${exclude_array[$a]}' does not exist."
   fi
@@ -948,7 +970,12 @@ done
 a=0
 while test $a -lt $include_array_count
 do
-  list=$(eval ls $array/"${include_array[$a]}" $(echo $pools|tr ' ' '\n'|awk '{print $1"\"/${include_array[$a]}\""}') 2>/dev/null)
+  list=""
+  for d in $array $pools; do
+    if list=$(compgen -G "$d/${include_array[$a]}"); then
+      break
+    fi
+  done
   if [ "$list" = "" ] ; then
     syslogerror "ERROR: included directory '${include_array[$a]}' does not exist."
   fi
