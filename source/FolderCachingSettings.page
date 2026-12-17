@@ -62,12 +62,20 @@ if (($cfg['include'] ?? '*') === '*') {
 }
 $selectedFolders = array_intersect($folders, explode(',', $cfg['include']));
 
-/* Offer each eligible pool once without enumerating its contents. */
-$poolNames = array_map('basename', cache_dirs_mounts($var, $disks, $pools ?? null, 'pools'));
+/* Get eligible pools and retain previously selected unavailable pools. */
+$poolNames			= array_map('basename', cache_dirs_mounts($var, $disks, $pools ?? null, 'pools'));
+$savedPools			= array_unique(array_diff(explode(',', $cfg['poolInclude'] ?? ''), ['']));
+$unavailablePools	= array_diff($savedPools, $poolNames);
+$poolNames			= array_unique(array_merge($poolNames, $unavailablePools));
 sort($poolNames, SORT_NATURAL | SORT_FLAG_CASE);
-$savedPools = explode(',', $cfg['poolInclude'] ?? '');
-$selectedPools = array_intersect($poolNames, $savedPools);
-$unavailablePools = array_diff($savedPools, $poolNames, ['']);
+
+$selectedPools		= array_intersect($poolNames, $savedPools);
+
+/* Identify unavailable pools in the selection list and summary. */
+$poolLabels			= [];
+foreach ($poolNames as $poolName) {
+	$poolLabels[$poolName] = ucfirst($poolName).(in_array($poolName, $unavailablePools, true) ? " ("._("Unavailable").")" : "");
+}
 
 /* Build help text for excluded folders. */
 $help_cache			= array_diff($no_cache, [".Recycle.Bin"]);
@@ -132,14 +140,14 @@ _(Array Folders to Cache)_:
 > The folders <?=$excluded_folders?> and `.Recycle.Bin` are excluded. Select pools separately.
 :end
 
-<input type="hidden" name="poolInclude" value="<?=htmlspecialchars(implode(',', $unavailablePools))?>">
+<input type="hidden" name="poolInclude" value="">
 <?if ($poolNames):?>
 
 _(Pools to Cache)_:
 : <span class="inline-block cache-dirs-include">
 	<select id="cache-pools" style="display:none" multiple>
 	<?foreach ($poolNames as $poolName):?>
-		<option value="<?=htmlspecialchars($poolName)?>"<?=in_array($poolName, $selectedPools, true) ? ' selected' : ''?>><?=htmlspecialchars(ucfirst($poolName))?></option>
+		<option value="<?=htmlspecialchars($poolName)?>"<?=in_array($poolName, $selectedPools, true) ? ' selected' : ''?>><?=htmlspecialchars($poolLabels[$poolName])?></option>
 	<?endforeach;?>
 	</select>
 </span>
@@ -148,6 +156,8 @@ _(Pools to Cache)_:
 > Select a pool to cache all eligible top-level folders on it, including folders added later. The same folder exclusions apply as on the array.
 >
 > Pools reported as SSD-only and Unassigned Devices are excluded. By default, no pools are selected.
+>
+> Previously selected pools that are no longer available are marked **(Unavailable)**. Leave them selected to resume caching when they become eligible again, or deselect them and click **Apply** to remove them from the configuration.
 :end
 
 <?endif;?>
@@ -427,9 +437,13 @@ _(Advanced Options)_:
 	<?endforeach;?>
 	<?if ($poolNames):?>
 		<div class="cache-summary-heading"><?=_("Selected Pools")?></div>
-		<?foreach ($selectedPools ?: [_("None")] as $poolName):?>
-			<div><?=htmlspecialchars(ucfirst($poolName))?></div>
-		<?endforeach;?>
+		<?if ($selectedPools):?>
+			<?foreach ($selectedPools as $poolName):?>
+				<div><?=htmlspecialchars($poolLabels[$poolName])?></div>
+			<?endforeach;?>
+		<?else:?>
+			<div><?=_("None")?></div>
+		<?endif;?>
 	<?endif;?>
 </div>
 </div>
@@ -441,12 +455,7 @@ function prepareCache(form) {
 	form.elements.include.value = Array.from(folders.selectedOptions, option => option.value).join(',');
 
 	const pools = form.querySelector('#cache-pools');
-	if (pools) {
-		const field = form.elements.poolInclude;
-		const saved = field.defaultValue.split(',').filter(Boolean);
-		const selected = Array.from(pools.selectedOptions, option => option.value);
-		field.value = saved.concat(selected).join(',');
-	}
+	form.elements.poolInclude.value = pools ? Array.from(pools.selectedOptions, option => option.value).join(',') : '';
 }
 
 function updateAdaptiveSettings() {
