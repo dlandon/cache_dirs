@@ -25,7 +25,7 @@ read_cache_dirs_settings() {
 				key="${BASH_REMATCH[1]}"
 				value="${BASH_REMATCH[2]}"
 				case "$key" in
-					service|cachePressure|suspend|shares|include|adaptive|minDepth|depth|diskIdleTimer|scanTimeoutIdle|scanTimeoutBusy|scanTimeoutStable|minimum|maximum|multithreaded|ulimit|log|other)
+					service|cachePressure|suspend|shares|include|poolInclude|adaptive|minDepth|depth|diskIdleTimer|scanTimeoutIdle|scanTimeoutBusy|scanTimeoutStable|minimum|maximum|multithreaded|ulimit|log|other)
 						settings["$key"]="$value" ;;
 				esac
 			fi
@@ -117,8 +117,8 @@ append_other_options() {
 
 start_cache_dirs() {
 	local rc=0
-	local key value folder
-	local -a args=() folders=()
+	local key value folder pool
+	local -a args=() folders=() pools=()
 	local -A settings=()
 	local -A numeric_options=(
 		[cachePressure]=-p [diskIdleTimer]=-W [scanTimeoutIdle]=-X
@@ -128,7 +128,9 @@ start_cache_dirs() {
 
 	if ! read_cache_dirs_settings; then
 		rc=1
-	elif [[ "${settings[service]}" == "1" && "${settings[include]}" != "*" && "${settings[include]}" =~ [^,[:space:]] ]]; then
+	elif [[ "${settings[service]}" == "1" &&
+		( ( "${settings[include]}" != "*" && "${settings[include]}" =~ [^,[:space:]] ) ||
+		"${settings[poolInclude]}" =~ [^,[:space:]] ) ]]; then
 		if [[ -z $(pgrep -f "$execute") ]]; then
 			#
 			# Rebuild arguments from the saved settings, including on upgrade.
@@ -140,11 +142,23 @@ start_cache_dirs() {
 
 			IFS=, read -r -a folders <<< "${settings[include]}"
 			for folder in "${folders[@]}"; do
-				if [[ -n "$folder" ]]; then
+				if [[ "${settings[include]}" != "*" && "$folder" =~ [^[:space:]] ]]; then
 					folder="${folder//\\/\\\\}"
 					folder="${folder//\[/\\[}"
 					folder="${folder//\]/\\]}"
+					folder="${folder//\*/\\*}"
+					folder="${folder//\?/\\?}"
 					args+=(-i "$folder")
+				fi
+			done
+
+			#
+			# Pass pool names separately from array folder patterns.
+			#
+			IFS=, read -r -a pools <<< "${settings[poolInclude]}"
+			for pool in "${pools[@]}"; do
+				if [[ "$pool" =~ [^[:space:]] ]]; then
+					args+=(-R "$pool")
 				fi
 			done
 

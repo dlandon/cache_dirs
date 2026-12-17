@@ -130,12 +130,16 @@
 #                Wait the configured maximum interval before retrying an incomplete scan at minimum or fixed depth.
 #
 # Version 2.3.2  Check directory patterns without eval and preserve spaces in share names during scans and file counts.
+#
 # Version 2.3.3  Use the same eligible disks and pools as the settings page for physical scans and file counts.
 #                Exclude known SSD-only storage and Unassigned Devices from physical scans.
 #                Skip startup if mount discovery fails or no eligible mounts are available.
+#
+# Version 2.3.4  Select pools by name independently of array folders. Refresh pool folders on each scan.
+#                Apply folder exclusions to selected pools and limit -u to array folder names.
 # dlandon
 ####################################################################################
-version=2.3.3
+version=2.3.4
 
 program_name=$(basename "$0")
 arg_count=$#
@@ -168,9 +172,10 @@ usage() {
   echo "              (\"command\" should be quoted if it has embedded spaces)"
   echo " -C       =   set minDepth for adaptive scan"
   echo " -a args  =   append args to command"
-  echo " -u       =   also scan /mnt/user (scan user shares) - may considerably increase cpu time, and should not be necessary but seem to be for some"
+  echo " -u       =   also scan array folders through /mnt/user - may considerably increase cpu time, and should not be necessary but seem to be for some"
   echo " -e exclude_dir  (may be repeated as many times as desired)"
-  echo " -i include_dir  (may be repeated as many times as desired)"
+  echo " -i include_dir  = array folder pattern (repeatable)"
+  echo " -R pool_name    = select a pool by exact name (repeatable). Without -i, scan only those pools."
   echo " -p NN    =   set cache_pressure to NN (by default = 10). 0 means never reclaim cache. See 'vfs_cache_pressure' in https://www.kernel.org/doc/Documentation/sysctl/vm.txt"
   echo " -S       =   do not suspend scan during 'mover' process"
   echo ""
@@ -195,6 +200,7 @@ fixdepth=-1
 command="find"
 window_array_length=20
 avg_elapsed_time=0
+requested_pools=()
 include_array_count=0
 exclude_array_count=0
 quit_flag="no"
@@ -327,7 +333,7 @@ run_diagnostics() {
   head -1 /boot/changes.txt
 }
 
-while getopts "a:p:m:M:c:C:d:D:i:e:h:l:FszBbwuvVhqSc:U:t:W:X:Y:Z:LTP" opt; do
+while getopts "a:p:m:M:c:C:d:D:i:R:e:h:l:FszBbwuvVhqSc:U:t:W:X:Y:Z:LTP" opt; do
   case $opt in
   m ) min_seconds=$OPTARG ;;
   M ) max_seconds=$OPTARG ;;
@@ -346,6 +352,7 @@ while getopts "a:p:m:M:c:C:d:D:i:e:h:l:FszBbwuvVhqSc:U:t:W:X:Y:Z:LTP" opt; do
     command="find" ;;
   D ) fixdepth=$OPTARG
     command="find" ;;
+	R ) requested_pools+=("$OPTARG") ;;
   i ) include_array[$include_array_count]="$OPTARG"
     include_array_count=$((include_array_count+1)) ;;
   e ) exclude_array[$exclude_array_count]="$OPTARG"
@@ -418,22 +425,39 @@ function join { local IFS="$1"; shift; echo "$*"; }
 if [[ "$quit_flag" != "yes" ]] || (( do_print_file_counts )); then
 	mount_helper="/usr/local/emhttp/plugins/dynamix.cache.dirs/include/cache_dirs_mounts.php"
 	mount_status=0
-	scan_mounts=()
+	array_mounts=()
+	pool_mounts=()
+	declare -A pool_dirs=()
 
-	if mount_list=$(php "$mount_helper"); then
+	#
+	# Never build a path from a saved pool name. Match eligible mounts exactly.
+	#
+	if (( include_array_count || ! ${#requested_pools[@]} )); then
+		array_list=$(php "$mount_helper" --array) || mount_status=1
 		while IFS= read -r mount; do
-			[[ -n "$mount" ]] || continue
-
-			#
-			# Accept only direct children of /mnt and never scan Unassigned Devices.
-			#
-			if [[ "$mount" != /mnt/?* || "$mount" == /mnt/*/* || "$mount" == /mnt/.* ||
-				"$mount" == /mnt/disks || -L "$mount" || ! -d "$mount" ]]; then
-				continue
+			if [[ "$mount" =~ ^/mnt/disk[1-9][0-9]*$ && -d "$mount" && ! -L "$mount" ]]; then
+				array_mounts+=("$mount")
 			fi
-			scan_mounts+=("$mount")
-		done <<< "$mount_list"
+		done <<< "$array_list"
+	fi
 
+	if (( ${#requested_pools[@]} )); then
+		pool_list=$(php "$mount_helper" --pools) || mount_status=1
+		while IFS= read -r mount; do
+			[[ "$mount" == /mnt/?* && "$mount" != /mnt/*/* && "$mount" != /mnt/.* &&
+				"$mount" != /mnt/disks && -d "$mount" && ! -L "$mount" ]] || continue
+			for pool in "${requested_pools[@]}"; do
+				if [[ "${mount##*/}" == "$pool" ]]; then
+					pool_mounts+=("$mount")
+					break
+				fi
+			done
+		done <<< "$pool_list"
+	fi
+
+	scan_mounts=("${array_mounts[@]}" "${pool_mounts[@]}")
+	(( ${#array_mounts[@]} )) || include_scan_of_user_share=0
+	if (( mount_status == 0 )); then
 		if (( ${#scan_mounts[@]} == 0 )); then
 			syslogerror "No eligible mounted disks or pools. Skipping scan."
 			mount_status=1
@@ -451,42 +475,37 @@ if [[ "$quit_flag" != "yes" ]] || (( do_print_file_counts )); then
 	fi
 fi
 
-build_dir_list() {
-  # build a list of directories to cache.
-  #   If no "-i" options are given, this will be all the top level directories on eligible mounts
-  #   If "-i" entries are given, they will be the only top level dirs cached.
-  #   If "-e" (exclude) directories are given, they are then deleted from the list by the comm -23 coommand.
-  if [ $include_array_count -gt 0 ] ; then
-    top_dirs=`(
-    # Include designated directories
-    a=0
-    while test $a -lt $include_array_count
-    do
-      included_excl=$(find "${scan_mounts[@]}" -type d -maxdepth 1 -mindepth 1 -name "${include_array[$a]}" -exec basename {} \; 2>/dev/null)
-      echo "$included_excl" | sort -u
-      a=$((a+1))
-    done
-    )| sort -u`
-  else
-    top_dirs=$(find "${scan_mounts[@]}" -type d -maxdepth 1 -mindepth 1  -exec basename {} \; 2>/dev/null | sort -u)
-  fi
+#
+# Discover array folders once across all array disks. Keep each pool separate.
+#
+refresh_scan_dirs() {
+	local mount pattern
+	local -a filters=('!' -name $'*\n*') pool_filters=()
 
-  exclude_dirs=`(
-    # Exclude designated directories from being processed
-    a=0
-    while test $a -lt $exclude_array_count
-    do
-      expanded_excl=$(find "${scan_mounts[@]}" -type d -maxdepth 1 -mindepth 1 -name "${exclude_array[$a]}" -exec basename {} \; 2>/dev/null)
-      echo "$expanded_excl" | sort -u
-      a=$((a+1))
-    done
-  )| sort -u`
-  scan_dirs=$(comm -23 <(echo "$top_dirs") <(echo "$exclude_dirs"))
-  echo "$scan_dirs"
+	for pattern in "${exclude_array[@]}"; do
+		filters+=('!' -name "$pattern")
+	done
+	pool_filters=("${filters[@]}" '!' -name appdata '!' -name domains '!' -name system '!' -name .Recycle.Bin)
+
+	dir_list=""
+	if (( ${#array_mounts[@]} )); then
+		if (( include_array_count )); then
+			filters+=('(' -false)
+			for pattern in "${include_array[@]}"; do
+				filters+=(-o -name "$pattern")
+			done
+			filters+=(')')
+		fi
+		dir_list=$(find "${array_mounts[@]}" -mindepth 1 -maxdepth 1 -type d "${filters[@]}" -printf '%f\n' 2>/dev/null | sort -u)
+	fi
+
+	for mount in "${pool_mounts[@]}"; do
+		pool_dirs["$mount"]=$(find "$mount" -mindepth 1 -maxdepth 1 -type d "${pool_filters[@]}" -printf '%f\n' 2>/dev/null)
+	done
 }
 
 if (( do_print_file_counts == 1 )) ; then
-  dir_list=$(build_dir_list)
+  refresh_scan_dirs
   depth_arg=""
   if [ "$maxDepth" -ne "$maxDepthUnbounded" ] ; then
     depth_arg="-maxdepth $maxDepth"
@@ -501,12 +520,18 @@ if (( do_print_file_counts == 1 )) ; then
     [[ -n "$share_dir" ]] || continue
 
     scan_paths=()
-    for disk in "${scan_mounts[@]}"; do
+    for disk in "${array_mounts[@]}"; do
       scan_paths+=("$disk/$share_dir")
     done
 
     printf '%s: %s\n' "$share_dir" "$(find "${scan_paths[@]}" $depth_arg 2>/dev/null | wc -l)"
   done <<< "$dir_list"
+	for mount in "${pool_mounts[@]}"; do
+		while IFS= read -r share_dir; do
+			[[ -n "$share_dir" ]] || continue
+			printf '%s: %s\n' "$mount/$share_dir" "$(find "$mount/$share_dir" $depth_arg 2>/dev/null | wc -l)"
+		done <<< "${pool_dirs[$mount]}"
+	done
   exit 0
 fi
 
@@ -749,8 +774,10 @@ do_deep_scan() {
   [ "$depth_num" -ne "$maxDepthUnbounded" ] && depth_arg="-maxdepth $depth_num"
   scanned_depth_msg+=" depth $depth_num"
   is_last_depth_scan_timed_out=0
-  # will update dir_list on each scan, in case new shares have been added
-  dir_list=$(build_dir_list)
+	#
+	# Refresh array and pool folders on each scan.
+	#
+	refresh_scan_dirs
   scan_start=$(date +%s%N)
   children_pids=()
   for i in "${scan_mounts[@]}"
@@ -789,7 +816,7 @@ do_deep_scan() {
 			worker_status=124
 			break
 		fi
-      done <<< "$dir_list"
+      done <<< "${pool_dirs[$i]-$dir_list}"
 		exit "$worker_status"
     } &
     children_pids+=("$!")
@@ -881,7 +908,7 @@ count_files() {
         local thisDirCount=$(find "$dir_to_scan" -type f $depth_arg | wc -l)
         totalCount=$((totalCount+thisDirCount))
       fi
-    done <<< "$dir_list"
+    done <<< "${pool_dirs[$i]-$dir_list}"
   done
   echo "$totalCount"
 }
@@ -912,16 +939,6 @@ format_two_digit() {
   echo "$(echo $1 | awk '{input=$1} END {printf "%2.0f", input}')"
 }
 
-# will update dir_list on each scan, in case new shares have been added
-dir_list=$(build_dir_list)
-
-if [ "$short_log" = "no" ] ; then
-  log_list="$dir_list"
-else
-  log_list=$(echo "$dir_list" | wc -l)
-  log_list=$(echo $log_list " directories cached")
-fi
-
 if ((fixdepth == -1)) ; then
   scan_type="adaptive"
   scan_depth=$maxDepth
@@ -935,6 +952,9 @@ if (( scan_depth == 9999 )) ; then
 fi
 
 syslog "Starting cache_dirs..."
+if (( ${#pool_mounts[@]} )); then
+	syslog "Caching pools: ${pool_mounts[*]}"
+fi
 if [ "$concise_log" = "no" ] ; then
 	dir_list=$(printf '%s\n' "${include_array[@]}")
 	dir_list=${dir_list//\\ / }
@@ -975,7 +995,7 @@ else
 	dir_list=${dir_list//\\ / }
 	dir_list=${dir_list%, }
 
-	syslog "Caching directories: $dir_list"
+	[[ -z "$dir_list" ]] || syslog "Caching array directories: $dir_list"
 
 	if [[ "$scan_type" == "adaptive" ]]; then
 		syslog "Adaptive scan enabled"
@@ -1009,7 +1029,7 @@ a=0
 while test $a -lt $include_array_count
 do
   list=""
-  for d in "${scan_mounts[@]}"; do
+  for d in "${array_mounts[@]}"; do
     if list=$(compgen -G "$d/${include_array[$a]}"); then
       break
     fi

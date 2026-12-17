@@ -32,9 +32,9 @@ $cfg    = parse_plugin_cfg(CACHE_DIRS_PLUGIN, false, INI_SCANNER_RAW);
 
 require_once DOCROOT."/plugins/".CACHE_DIRS_PLUGIN."/include/cache_dirs_mounts.php";
 
-/* Collect top-level folders once across eligible disks and pools. */
+/* Collect top-level folders once across eligible array disks. */
 $folders = [];
-foreach (cache_dirs_mounts($var, $disks, $pools ?? null) as $mount) {
+foreach (cache_dirs_mounts($var, $disks, $pools ?? null, 'array') as $mount) {
 	foreach (@scandir($mount, SCANDIR_SORT_NONE) ?: [] as $folder) {
 		$path = $mount."/".$folder;
 		if ($folder !== "." && $folder !== ".." && !is_link($path) && is_dir($path)) {
@@ -56,23 +56,23 @@ $no_cache = [
 /* Remove folders that shouldn't be cached. */
 $folders = array_diff($folders, $no_cache);
 
-/* Select all eligible folders on a new installation or when restoring defaults. */
-if ($cfg['include'] === "*") {
+/* Expand defaults only for array folders. Preserve an empty selection. */
+if (($cfg['include'] ?? '*') === '*') {
 	$cfg['include'] = implode(",", $folders);
 }
+$selectedFolders = array_intersect($folders, explode(',', $cfg['include']));
+
+/* Offer each eligible pool once without enumerating its contents. */
+$poolNames = array_map('basename', cache_dirs_mounts($var, $disks, $pools ?? null, 'pools'));
+sort($poolNames, SORT_NATURAL | SORT_FLAG_CASE);
+$savedPools = explode(',', $cfg['poolInclude'] ?? '');
+$selectedPools = array_intersect($poolNames, $savedPools);
+$unavailablePools = array_diff($savedPools, $poolNames, ['']);
 
 /* Build help text for excluded folders. */
 $help_cache			= array_diff($no_cache, [".Recycle.Bin"]);
 $excluded_folders	= implode(", ", array_map(fn($f) => "`$f`", $help_cache));
 
-/* Is the cache_dirs script running. */
-$running		= false;
-$lockfile		= "/var/lock/cache_dirs.LCK";
-
-if (is_file($lockfile)) {
-	$pid		= (int)trim(file_get_contents($lockfile));
-	$running	= !empty(trim(shell_exec("pidof -s -x cache_dirs")));
-}
 ?>
 
 <link rel="stylesheet" href="<?autov("/plugins/".CACHE_DIRS_PLUGIN."/assets/cache_dirs.css")?>">
@@ -116,22 +116,41 @@ _(Folder Caching)_:
 > Folder Caching runs only while the array is started. It is automatically started when the array starts and stopped when the array stops.
 :end
 
-_(Folders to cache)_:
+_(Array Folders to Cache)_:
 : <span class="inline-block cache-dirs-include">
-  <select id="s1" name="include" style="display:none" multiple>
-  <?foreach ($folders as $folder):?>
-    <?=mk_option_check($cfg['include'], htmlspecialchars($folder), htmlspecialchars($folder))?>
-  <?endforeach;?>
-  </select>
+	<input type="hidden" name="include" value="<?=htmlspecialchars(implode(',', $selectedFolders))?>">
+	<select id="s1" style="display:none" multiple>
+	<?foreach ($folders as $folder):?>
+		<option value="<?=htmlspecialchars($folder)?>"<?=in_array($folder, $selectedFolders, true) ? ' selected' : ''?>><?=htmlspecialchars($folder)?></option>
+	<?endforeach;?>
+	</select>
 </span>
 
 :cachedirs_included_folders_plug:
-> The dropdown lists top-level folders on eligible array disks and pools. Known SSD-only storage and Unassigned Devices are excluded. By default, all eligible folders are selected.
+> Select top-level folders on eligible array disks. **Default** selects all eligible array folders.
 >
-> The folders <?=$excluded_folders?> are not shown because they are not intended to be cached.
->
-> Select the folders you want to cache.
+> The folders <?=$excluded_folders?> and `.Recycle.Bin` are excluded. Select pools separately.
 :end
+
+<input type="hidden" name="poolInclude" value="<?=htmlspecialchars(implode(',', $unavailablePools))?>">
+<?if ($poolNames):?>
+
+_(Pools to Cache)_:
+: <span class="inline-block cache-dirs-include">
+	<select id="cache-pools" style="display:none" multiple>
+	<?foreach ($poolNames as $poolName):?>
+		<option value="<?=htmlspecialchars($poolName)?>"<?=in_array($poolName, $selectedPools, true) ? ' selected' : ''?>><?=htmlspecialchars(ucfirst($poolName))?></option>
+	<?endforeach;?>
+	</select>
+</span>
+
+:cachedirs_pools_plug:
+> Select a pool to cache all eligible top-level folders on it, including folders added later. The same folder exclusions apply as on the array.
+>
+> Pools reported as SSD-only and Unassigned Devices are excluded. By default, no pools are selected.
+:end
+
+<?endif;?>
 
 _(Directory Cache Pressure)_:
 : <span class="inline-block">
@@ -180,12 +199,10 @@ _(Scan User Shares (/mnt/user))_:
   </select>
 </span>
 
-:cache_dirs_shares_plug:
-> Also scans the User Shares file system (`/mnt/user`) in addition to the individual disk and pool mount points.
+:cachedirs_shares_plug:
+> Also scan selected array folders through the User Share file system (`/mnt/user`). A matching share may include content on SSDs or pools excluded from direct scanning.
 >
-> Enabling this option can help reduce disk spin-ups when browsing User Shares, but it may increase CPU usage because the User Shares file system must also be scanned.
->
-> Leave this option disabled unless you experience unnecessary disk spin-ups when accessing User Shares.
+> This additional scan can increase CPU and memory usage. Leave this setting at **No** unless browsing User Shares causes unexpected disk spin-ups.
 :end
 
 _(Scan Mode)_:
@@ -404,38 +421,32 @@ _(Advanced Options)_:
 
 	<div><strong><?=_("Logging")?>:</strong> <?=($cfg['log'] == "on") ? _("Enabled") : _("Disabled")?></div>
 
-	<div class="cache-summary-heading"><?=_("Cached Folders")?></div>
-	<?if ($running): ?>
-		<?
-		/* Show only selected folders on eligible disks and pools. */
-		$included = array_intersect($folders, explode(',', $cfg['include']));
-		sort($included, SORT_NATURAL | SORT_FLAG_CASE);
-		foreach ($included as $folder) {
-			echo "<div>".htmlspecialchars($folder)."</div>";
-		}
-		?>
-	<?else:?>
-		<div><?=_("No folders are currently being cached")?>.</div>
-	<?endif; ?>
+	<div class="cache-summary-heading"><?=_("Selected Array Folders")?></div>
+	<?foreach ($selectedFolders ?: [_("None")] as $folder):?>
+		<div><?=htmlspecialchars($folder)?></div>
+	<?endforeach;?>
+	<?if ($poolNames):?>
+		<div class="cache-summary-heading"><?=_("Selected Pools")?></div>
+		<?foreach ($selectedPools ?: [_("None")] as $poolName):?>
+			<div><?=htmlspecialchars(ucfirst($poolName))?></div>
+		<?endforeach;?>
+	<?endif;?>
 </div>
 </div>
 
 <script>
 function prepareCache(form) {
-/* Simulate a single input field. */
-	let include = [];
-	for (let i=0,item; item=form.include.options[i]; i++) {
-		if (item.selected) {
-			include.push(item.value);
-			item.selected = false;
-		}
+	/* Send each selection as a comma-separated setting, including empty lists. */
+	const folders = form.querySelector('#s1');
+	form.elements.include.value = Array.from(folders.selectedOptions, option => option.value).join(',');
+
+	const pools = form.querySelector('#cache-pools');
+	if (pools) {
+		const field = form.elements.poolInclude;
+		const saved = field.defaultValue.split(',').filter(Boolean);
+		const selected = Array.from(pools.selectedOptions, option => option.value);
+		field.value = saved.concat(selected).join(',');
 	}
-	const item = form.include.options[0] || new Option();
-	if (!form.include.options.length) {
-		form.include.add(item);
-	}
-	item.value = include.join(',');
-	item.selected = true;
 }
 
 function updateAdaptiveSettings() {
@@ -448,12 +459,12 @@ function updateAdaptiveSettings() {
 
 $(function() {
 	let size = Math.max(window.innerHeight-$('#pin').offset().top-150,150);
-	let width = Math.max($('#s1').parent().width(), 400);
-
-	$('#s1').dropdownchecklist({
-		maxDropHeight: size,
-		width: width,
-		explicitClose: '..._(close)_'
+	$('#s1, #cache-pools').each(function() {
+		$(this).dropdownchecklist({
+			maxDropHeight: size,
+			width: Math.max($(this).parent().width(), 400),
+			explicitClose: '..._(close)_'
+		});
 	});
 
 	$('#adaptive').on('change', updateAdaptiveSettings);

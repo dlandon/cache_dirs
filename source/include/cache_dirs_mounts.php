@@ -9,8 +9,8 @@
  * all copies or substantial portions of the Software.
  */
 
-/* Return eligible physical scan roots using Unraid's runtime metadata. */
-function cache_dirs_mounts(array $var, array $disks, ?array $pools = null): array {
+/* Return eligible physical scan roots for all storage, array disks, or pools. */
+function cache_dirs_mounts(array $var, array $disks, ?array $pools = null, string $scope = 'all'): array {
 	$mounts = [];
 
 	if (($var['mdState'] ?? '') === 'STARTED') {
@@ -26,11 +26,11 @@ function cache_dirs_mounts(array $var, array $disks, ?array $pools = null): arra
 				continue;
 			}
 
-			if ($type === 'Data' && preg_match('/^disk[1-9][0-9]*$/D', $name)) {
+			if (in_array($scope, ['all', 'array'], true) && $type === 'Data' && preg_match('/^disk[1-9][0-9]*$/D', $name)) {
 				if ((string)($disk['rotational'] ?? '') !== '0') {
 					$mounts[] = $path;
 				}
-			} elseif ($type === 'Cache' && ($pools === null || in_array($name, $pools, true))) {
+			} elseif (in_array($scope, ['all', 'pools'], true) && $type === 'Cache' && ($pools === null || in_array($name, $pools, true))) {
 				if (!cache_dirs_ssd_pool($disk, $disks)) {
 					$mounts[] = $path;
 				}
@@ -74,8 +74,12 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
 	$disks = parse_ini_file($state.'disks.ini', true, INI_SCANNER_RAW);
 	$status = 1;
 
-	if (isset($var['mdState']) && !empty($disks)) {
-		foreach (cache_dirs_mounts($var, $disks) as $path) {
+	$scope = $argv[1] ?? '--all';
+	if ($argc > 2 || !in_array($scope, ['--all', '--array', '--pools'], true)) {
+		fwrite(STDERR, "Usage: php cache_dirs_mounts.php [--all|--array|--pools]".PHP_EOL);
+		$status = 2;
+	} elseif (isset($var['mdState']) && !empty($disks)) {
+		foreach (cache_dirs_mounts($var, $disks, null, substr($scope, 2)) as $path) {
 			echo $path.PHP_EOL;
 		}
 		$status = 0;
