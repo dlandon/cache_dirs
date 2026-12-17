@@ -128,7 +128,7 @@ start_cache_dirs() {
 
 	if ! read_cache_dirs_settings; then
 		rc=1
-	elif [[ "${settings[service]}" == "1" && ( "$1" != "apply" || -n "${settings[include]}" ) ]]; then
+	elif [[ "${settings[service]}" == "1" && "${settings[include]}" != "*" && "${settings[include]}" =~ [^,[:space:]] ]]; then
 		if [[ -z $(pgrep -f "$execute") ]]; then
 			#
 			# Rebuild arguments from the saved settings, including on upgrade.

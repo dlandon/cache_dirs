@@ -130,9 +130,12 @@
 #                Wait the configured maximum interval before retrying an incomplete scan at minimum or fixed depth.
 #
 # Version 2.3.2  Check directory patterns without eval and preserve spaces in share names during scans and file counts.
+# Version 2.3.3  Use the same eligible disks and pools as the settings page for physical scans and file counts.
+#                Exclude known SSD-only storage and Unassigned Devices from physical scans.
+#                Skip startup if mount discovery fails or no eligible mounts are available.
 # dlandon
 ####################################################################################
-version=2.3.2
+version=2.3.3
 
 program_name=$(basename "$0")
 arg_count=$#
@@ -240,10 +243,6 @@ NANO_PR_MS=1000000
 # and the OOM (out-of-memory) state killing on your processes to free up some RAM.
 # 1 did not do it with my 500Meg of RAM... trying cache_pressure of 10, use -p 1 if you still want the old value
 cache_pressure=10
-
-# Array & Pool devices
-array=/mnt/disk[0-9]*
-pools=$(ls -d /mnt/*|grep -Pv '/(disk[0-9]+|disks|user0?)$')
 
 verbose_echo() {
   [ $background = "no" ] && [ $verbose = "yes" ] && echo "$1"
@@ -413,9 +412,48 @@ fi
 
 function join { local IFS="$1"; shift; echo "$*"; }
 
+#
+# Load eligible mounts once per start or file count. Stop must work without PHP.
+#
+if [[ "$quit_flag" != "yes" ]] || (( do_print_file_counts )); then
+	mount_helper="/usr/local/emhttp/plugins/dynamix.cache.dirs/include/cache_dirs_mounts.php"
+	mount_status=0
+	scan_mounts=()
+
+	if mount_list=$(php "$mount_helper"); then
+		while IFS= read -r mount; do
+			[[ -n "$mount" ]] || continue
+
+			#
+			# Accept only direct children of /mnt and never scan Unassigned Devices.
+			#
+			if [[ "$mount" != /mnt/?* || "$mount" == /mnt/*/* || "$mount" == /mnt/.* ||
+				"$mount" == /mnt/disks || -L "$mount" || ! -d "$mount" ]]; then
+				continue
+			fi
+			scan_mounts+=("$mount")
+		done <<< "$mount_list"
+
+		if (( ${#scan_mounts[@]} == 0 )); then
+			syslogerror "No eligible mounted disks or pools. Skipping scan."
+			mount_status=1
+		fi
+	else
+		syslogerror "ERROR: Unable to load eligible mounts from $mount_helper."
+		mount_status=1
+	fi
+
+	#
+	# Never call find without a starting path or create a lock on failure.
+	#
+	if (( mount_status )); then
+		exit "$mount_status"
+	fi
+fi
+
 build_dir_list() {
   # build a list of directories to cache.
-  #   If no "-i" options are given, this will be all the top level directories in $array and $pools
+  #   If no "-i" options are given, this will be all the top level directories on eligible mounts
   #   If "-i" entries are given, they will be the only top level dirs cached.
   #   If "-e" (exclude) directories are given, they are then deleted from the list by the comm -23 coommand.
   if [ $include_array_count -gt 0 ] ; then
@@ -424,13 +462,13 @@ build_dir_list() {
     a=0
     while test $a -lt $include_array_count
     do
-      included_excl=$(find $array $pools -type d -maxdepth 1 -mindepth 1 -name "${include_array[$a]}" -exec basename {} \; 2>/dev/null)
+      included_excl=$(find "${scan_mounts[@]}" -type d -maxdepth 1 -mindepth 1 -name "${include_array[$a]}" -exec basename {} \; 2>/dev/null)
       echo "$included_excl" | sort -u
       a=$((a+1))
     done
     )| sort -u`
   else
-    top_dirs=$(find $array $pools -type d -maxdepth 1 -mindepth 1  -exec basename {} \; 2>/dev/null | sort -u)
+    top_dirs=$(find "${scan_mounts[@]}" -type d -maxdepth 1 -mindepth 1  -exec basename {} \; 2>/dev/null | sort -u)
   fi
 
   exclude_dirs=`(
@@ -438,7 +476,7 @@ build_dir_list() {
     a=0
     while test $a -lt $exclude_array_count
     do
-      expanded_excl=$(find $array $pools -type d -maxdepth 1 -mindepth 1 -name "${exclude_array[$a]}" -exec basename {} \; 2>/dev/null)
+      expanded_excl=$(find "${scan_mounts[@]}" -type d -maxdepth 1 -mindepth 1 -name "${exclude_array[$a]}" -exec basename {} \; 2>/dev/null)
       echo "$expanded_excl" | sort -u
       a=$((a+1))
     done
@@ -463,7 +501,7 @@ if (( do_print_file_counts == 1 )) ; then
     [[ -n "$share_dir" ]] || continue
 
     scan_paths=()
-    for disk in $array $pools; do
+    for disk in "${scan_mounts[@]}"; do
       scan_paths+=("$disk/$share_dir")
     done
 
@@ -715,7 +753,7 @@ do_deep_scan() {
   dir_list=$(build_dir_list)
   scan_start=$(date +%s%N)
   children_pids=()
-  for i in $array $pools
+  for i in "${scan_mounts[@]}"
   do
     {
 		worker_status=0
@@ -835,7 +873,7 @@ count_files() {
   local depth_arg=""
   [ "$1" -ne "$maxDepthUnbounded" ] && depth_arg="-maxdepth $1"
   totalCount=0
-  for i in $array $pools; do
+  for i in "${scan_mounts[@]}"; do
     while IFS= read -r share_dir; do
       [[ -n "$share_dir" ]] || continue
       dir_to_scan="$i/$share_dir"
@@ -956,13 +994,13 @@ a=0
 while test $a -lt $exclude_array_count
 do
   list=""
-  for d in $array $pools; do
+  for d in "${scan_mounts[@]}"; do
     if list=$(compgen -G "$d/${exclude_array[$a]}"); then
       break
     fi
   done
   if [ "$list" = "" ] ; then
-    syslogerror "ERROR: excluded directory '${exclude_array[$a]}' does not exist."
+    syslogerror "ERROR: excluded directory '${exclude_array[$a]}' was not found on eligible mounts."
   fi
   a=$((a+1))
 done
@@ -971,13 +1009,13 @@ a=0
 while test $a -lt $include_array_count
 do
   list=""
-  for d in $array $pools; do
+  for d in "${scan_mounts[@]}"; do
     if list=$(compgen -G "$d/${include_array[$a]}"); then
       break
     fi
   done
   if [ "$list" = "" ] ; then
-    syslogerror "ERROR: included directory '${include_array[$a]}' does not exist."
+    syslogerror "ERROR: included directory '${include_array[$a]}' was not found on eligible mounts."
   fi
   a=$((a+1))
 done
@@ -1042,9 +1080,9 @@ declare -A files_at_depth_map
     fi
 
     # always cache root dirs on each of the disks
-    for i in $array $pools
+    for i in "${scan_mounts[@]}"
     do
-      find $i -maxdepth 1 -noleaf >/dev/null 2>/dev/null
+      find "$i" -maxdepth 1 -noleaf >/dev/null 2>/dev/null
     done
 
 		sample_array_disk_io

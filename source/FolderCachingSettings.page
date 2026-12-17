@@ -30,18 +30,20 @@ define('CACHE_DIRS_SCRIPT', DOCROOT."/plugins/".CACHE_DIRS_PLUGIN."/scripts/cach
 
 $cfg    = parse_plugin_cfg(CACHE_DIRS_PLUGIN, false, INI_SCANNER_RAW);
 
-$pools  = $pools ?? ['cache'];
-$search = ['/mnt/disk[0-9]*'];
+require_once DOCROOT."/plugins/".CACHE_DIRS_PLUGIN."/include/cache_dirs_mounts.php";
 
-/* Get all the pool devices. */
-foreach ($pools as $pool) {
-    if (isset($disks[$pool])) {
-        $search[] = "/mnt/$pool";
-    }
+/* Collect top-level folders once across eligible disks and pools. */
+$folders = [];
+foreach (cache_dirs_mounts($var, $disks, $pools ?? null) as $mount) {
+	foreach (@scandir($mount, SCANDIR_SORT_NONE) ?: [] as $folder) {
+		$path = $mount."/".$folder;
+		if ($folder !== "." && $folder !== ".." && !is_link($path) && is_dir($path)) {
+			$folders[] = $folder;
+		}
+	}
 }
-$search = implode(' ', $search);
-
-exec("find $search -type d -maxdepth 1 -mindepth 1 -exec basename \"{}\" \;|sort -u|uniq", $folders);
+$folders = array_unique($folders);
+sort($folders, SORT_STRING);
 
 /* Folders that shouldn't be cached. */
 $no_cache = [
@@ -54,8 +56,8 @@ $no_cache = [
 /* Remove folders that shouldn't be cached. */
 $folders = array_diff($folders, $no_cache);
 
-/* Default all eligible disk shares cached. */
-if ($cfg['include'] == "") {
+/* Select all eligible folders on a new installation or when restoring defaults. */
+if ($cfg['include'] === "*") {
 	$cfg['include'] = implode(",", $folders);
 }
 
@@ -124,7 +126,7 @@ _(Folders to cache)_:
 </span>
 
 :cachedirs_included_folders_plug:
-> The dropdown menu shows the folders available for caching. By default, all eligible folders are selected.
+> The dropdown lists top-level folders on eligible array disks and pools. Known SSD-only storage and Unassigned Devices are excluded. By default, all eligible folders are selected.
 >
 > The folders <?=$excluded_folders?> are not shown because they are not intended to be cached.
 >
@@ -405,7 +407,8 @@ _(Advanced Options)_:
 	<div class="cache-summary-heading"><?=_("Cached Folders")?></div>
 	<?if ($running): ?>
 		<?
-		$included = array_filter(array_map('trim', explode(',', $cfg['include'])));
+		/* Show only selected folders on eligible disks and pools. */
+		$included = array_intersect($folders, explode(',', $cfg['include']));
 		sort($included, SORT_NATURAL | SORT_FLAG_CASE);
 		foreach ($included as $folder) {
 			echo "<div>".htmlspecialchars($folder)."</div>";
@@ -427,7 +430,10 @@ function prepareCache(form) {
 			item.selected = false;
 		}
 	}
-	item = form.include.options[0];
+	const item = form.include.options[0] || new Option();
+	if (!form.include.options.length) {
+		form.include.add(item);
+	}
 	item.value = include.join(',');
 	item.selected = true;
 }
