@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026.12.18
+
+### New Features
+
+- Separate Array Folders to Cache and Pools to Cache settings.
+- Cache eligible folders on selected pools, including newly created folders.
+- Identify previously selected pools that are unavailable and allow their removal from the configuration.
+
+### Fixes and Improvements
+
+- Restore capitalization of pool names in the selection list and summary.
+- Limit optional User Share scanning to selected array folders.
+- Clarify memory limit units (KiB) in the help text.
+- Update `cache_dirs` to version 2.3.4.
+
 ## 2026.11.21
 
 ### Fixes

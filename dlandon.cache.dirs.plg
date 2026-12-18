@@ -2,13 +2,13 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name		"dynamix.cache.dirs">
 <!ENTITY author		"dlandon">
-<!ENTITY version	"2026.12.09">
+<!ENTITY version	"2026.12.18">
 <!ENTITY launch		"Settings/FolderCachingSettings">
 <!ENTITY gitURL		"https://raw.githubusercontent.com/&author;/cache_dirs/master">
 <!ENTITY pluginURL	"&gitURL;/&author;.cache.dirs.plg">
 <!ENTITY source		"/boot/config/plugins/&name;/&name;">
 <!ENTITY supportURL	"http://forums.unraid.net/index.php?topic=36543.0">
-<!ENTITY MD5		"65ec1906ce1a265aa662c4c6b0367971">
+<!ENTITY MD5		"79070a132a707329ca761a27d3de5227">
 ]>
 
 <PLUGIN	name="&name;"
@@ -22,6 +22,15 @@
 <CHANGES>
 ##&name;
 ###&version;
+- Add: Units (KiB) to memory limit help text.
+- Add: Separate Array Folders to Cache and Pools to Cache settings.
+- Add: Cache eligible folders on selected pools, including newly created folders.
+- Add: Identify previously selected unavailable pools and allow their removal from the configuration.
+- Fix: Restore capitalization of pool names in the selection list and summary.
+- Change: Limit optional User Share scanning to selected array folders.
+- Change: Update cache_dirs to version 2.3.4.
+
+###2026.12.09
 - Fix: Pass saved settings directly to Cache Dirs as arguments, including on the first startup after a plugin upgrade.
 - Fix: Check folder selections on array disks and pools without eval, while preserving wildcard matching.
 - Fix: Handle share names with spaces during directory scans and file counts.
@@ -256,32 +265,6 @@ if ! tar -xf "/boot/config/plugins/&name;/&name;-&version;.tgz" -C /usr/local/em
 	echo "ERROR: Unable to extract &name; bundle. Installation aborted."
 	exit 1
 fi
-</INLINE>
-</FILE>
-
-<FILE Name="/boot/config/plugins/&name;/&name;.cfg">
-<INLINE>
-<![CDATA[
-service="0"
-cachePressure=""
-suspend="-S"
-shares=""
-include=""
-adaptive="1"
-minDepth=""
-depth=""
-diskIdleTimer=""
-scanTimeoutIdle=""
-scanTimeoutBusy=""
-scanTimeoutStable=""
-minimum=""
-maximum=""
-multithreaded=""
-ulimit=""
-log="off"
-other=""
-options=""
-]]>
 </INLINE>
 </FILE>
 
