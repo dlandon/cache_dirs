@@ -467,6 +467,28 @@ function updateAdaptiveSettings() {
 }
 
 $(function() {
+	const form = document.forms['cache_settings'];
+	const apply = form.querySelector('input[name="#apply"]');
+
+	/* Handle Enter in settings fields before Unraid processes the keystroke. */
+	window.addEventListener('keydown', function (event) {
+		if (event.key === 'Enter' && !event.isComposing &&
+			event.target.form === form &&
+			event.target.matches('input[type="text"], input[type="number"]')) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+
+			/* Commit the field change before checking the Apply button. */
+			if (!event.repeat) {
+				event.target.blur();
+
+				if (apply && !apply.disabled) {
+					apply.click();
+				}
+			}
+		}
+	}, true);
+
 	let size = Math.max(window.innerHeight-$('#pin').offset().top-150,150);
 	$('#s1, #cache-pools').each(function() {
 		$(this).dropdownchecklist({
