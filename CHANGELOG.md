@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.21
+
+### Fixes and Improvements
+
+- Prevent pressing Enter in Settings input fields from inadvertently restoring default settings.
+- Update the support URL to point to the dedicated Cache Dirs support thread on the Unraid Forums.
+
 ## 2026.12.18
 
 ### New Features

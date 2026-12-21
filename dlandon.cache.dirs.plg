@@ -2,13 +2,13 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name		"dynamix.cache.dirs">
 <!ENTITY author		"dlandon">
-<!ENTITY version	"2026.12.18">
+<!ENTITY version	"2026.12.21">
 <!ENTITY launch		"Settings/FolderCachingSettings">
 <!ENTITY gitURL		"https://raw.githubusercontent.com/&author;/cache_dirs/master">
 <!ENTITY pluginURL	"&gitURL;/&author;.cache.dirs.plg">
 <!ENTITY source		"/boot/config/plugins/&name;/&name;">
-<!ENTITY supportURL	"http://forums.unraid.net/index.php?topic=36543.0">
-<!ENTITY MD5		"79070a132a707329ca761a27d3de5227">
+<!ENTITY supportURL	"https://forums.unraid.net/topic/4351-cache_dirs-an-attempt-to-keep-directory-entries-in-ram-to-prevent-disk-spin-up/">
+<!ENTITY MD5		"2620f0ac6f06b165e8ddf00e04e3e97e">
 ]>
 
 <PLUGIN	name="&name;"
@@ -22,6 +22,10 @@
 <CHANGES>
 ##&name;
 ###&version;
+- Fix: Prevent pressing Enter in Settings input fields from inadvertently restoring defaults.
+- Change: The Support URL has been changed to the cache_dirs post in the Unraid Forums rather that the Dynamix - V6 Plugins post.
+
+###2026.12.18
 - Add: Units (KiB) to memory limit help text.
 - Add: Separate Array Folders to Cache and Pools to Cache settings.
 - Add: Cache eligible folders on selected pools, including newly created folders.
