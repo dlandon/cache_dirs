@@ -425,11 +425,24 @@ _(Advanced Options)_:
 	<span class="section-text">_(Troubleshooting)_</span>
 </div>
 
-<div class="cache-troubleshooting">
+<form name="cache_diagnostics" method="POST" action="/update.php" target="progressFrame" class="cache-troubleshooting">
+	<input type="hidden" name="#command" value="/plugins/<?=CACHE_DIRS_PLUGIN?>/scripts/cache_dirs_diagnostics">
 	<input type="button" id="cache_view_log" value="_(View Log)_" onclick="openTerminal('log','cache_dirs','cache_dirs.log')" <?=is_file('/var/log/cache_dirs.log') ? '' : 'disabled'?>>
 	<input type="button" id="cache_download_log" value="_(Download Logs)_" onclick="window.location.href='/plugins/<?=CACHE_DIRS_PLUGIN?>/include/download_log.php'" <?=(is_file('/var/log/cache_dirs.log') || is_file('/var/log/cache_dirs.csv') || is_file('/var/log/cache_dirs_lost_cache.csv')) ? '' : 'disabled'?>>
-	<input type="button" value="_(Diagnostics)_">
+	<input type="submit" id="cache_diagnostics" value="_(Diagnostics)_">
+</form>
+
+<?php
+/* Display the last successfully saved archive while it still exists. */
+$diagFile = trim((string) @file_get_contents('/tmp/cache_dirs/diagnostics_last.txt'));
+if (preg_match('/^cache_dirs_diagnostics-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$/D', $diagFile) && is_file('/boot/logs/'.$diagFile)):
+?>
+<div role="status" style="text-align:center;margin-top:10px">
+	_(Last diagnostics archive)_: <strong>/boot/logs/<?=htmlspecialchars($diagFile)?></strong><br>
+	_(Review the archive before uploading it for support)_. _(Share and folder names may be included)_.
 </div>
+<?php endif; ?>
+
 </div>
 
 <div class="cache-summary">

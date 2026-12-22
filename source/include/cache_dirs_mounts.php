@@ -87,3 +87,4 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
 
 	exit($status);
 }
+?>

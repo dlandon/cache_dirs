@@ -1,0 +1,177 @@
+#!/usr/bin/php
+<?php
+/* Copyright 2026 Dan Landon.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License version 2,
+ * as published by the Free Software Foundation.
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ */
+
+/* Run fixed diagnostic commands without collecting unrelated error output. */
+function cacheReport(string $command): string {
+	exec($command.' 2>/dev/null', $lines, $status);
+	return $status === 0 ? (implode("\n", $lines) ?: 'None') : 'Unavailable';
+}
+
+/* Follow only the verified scanner PID and its descendants. Omit arguments. */
+function cacheProcesses(): string {
+	$pid = (int) @file_get_contents('/var/lock/cache_dirs.LCK');
+	$report = 'No active Cache Dirs process verified.';
+	$args = explode("\0", (string) @file_get_contents("/proc/$pid/cmdline"));
+	if ($pid > 1 && in_array(dirname(__DIR__).'/scripts/cache_dirs', array_slice($args, 0, 2), true)) {
+		$children = [];
+		$rows = [];
+		exec('ps -eo pid=,ppid=,stat=,pcpu=,pmem=,rss=,etime=,comm=', $lines);
+		foreach ($lines as $line) {
+			if (preg_match('/^\s*(\d+)\s+(\d+)\s+/', $line, $match)) {
+				$rows[$match[1]] = $line;
+				$children[$match[2]][] = $match[1];
+			}
+		}
+		if (isset($rows[$pid])) {
+			$report = 'PID PPID STAT %CPU %MEM RSS(KiB) ELAPSED COMMAND';
+			$queue = [$pid];
+			while ($queue) {
+				$id = array_pop($queue);
+				$report .= "\n".$rows[$id];
+				array_push($queue, ...($children[$id] ?? []));
+			}
+		}
+	}
+	return $report;
+}
+
+/* Collect plugin-specific reports in a private RAM directory. */
+function cacheCollect(string $work): void {
+	$plugin = dirname(__DIR__);
+	$helper = escapeshellarg($plugin.'/include/cache_dirs_mounts.php');
+	$version = 'Unavailable';
+	foreach (['dlandon.cache.dirs', 'dlandon.cache.dirs-next', 'dynamix.cache.dirs'] as $name) {
+		if (is_file("/var/log/plugins/$name.plg")) {
+			$version = cacheReport("plugin version /var/log/plugins/$name.plg");
+			break;
+		}
+	}
+	$reports['versions.txt'] = "Plugin: $version\nScript: ".cacheReport(escapeshellarg($plugin.'/scripts/cache_dirs').' -V')
+		."\nUnraid: ".trim((string) @file_get_contents('/etc/unraid-version'))."\nKernel: ".php_uname('r');
+	$reports['mounts.txt'] = "Eligible array disks\n".cacheReport("php $helper --array")
+		."\n\nEligible pools\n".cacheReport("php $helper --pools");
+	$reports['memory.txt'] = 'vm.vfs_cache_pressure = '.trim((string) @file_get_contents('/proc/sys/vm/vfs_cache_pressure'))
+		."\n\n".cacheReport('free -m')."\n\n".cacheReport("grep -E '^(Cached|Buffers|Slab|SReclaimable|SUnreclaim):' /proc/meminfo");
+	$reports['processes.txt'] = cacheProcesses();
+
+	/* Limit the configuration report to known settings. */
+	$keys = explode(' ', 'service cachePressure suspend shares include poolInclude adaptive minDepth depth diskIdleTimer scanTimeoutIdle scanTimeoutBusy scanTimeoutStable minimum maximum multithreaded ulimit log other options');
+	$cfg = [];
+	foreach ([$plugin.'/default.cfg', '/boot/config/plugins/dynamix.cache.dirs/dynamix.cache.dirs.cfg'] as $file) {
+		if (is_file($file)) {
+			$cfg = array_replace($cfg, @parse_ini_file($file, false, INI_SCANNER_RAW) ?: []);
+		}
+	}
+	$reports['configuration.txt'] = $cfg ? print_r(array_intersect_key($cfg, array_flip($keys)), true) : 'No saved configuration found.';
+	foreach (['cache_dirs.log', 'cache_dirs.csv', 'cache_dirs_lost_cache.csv'] as $name) {
+		$file = '/var/log/'.$name;
+		if (is_file($file) && !is_link($file)) {
+			if (!@copy($file, "$work/$name")) {
+				@unlink("$work/$name");
+				throw new RuntimeException("Could not copy $name.");
+			}
+		}
+	}
+	foreach ($reports as $name => $content) {
+		$content .= "\n";
+		if (@file_put_contents("$work/$name", $content) !== strlen($content)) {
+			throw new RuntimeException("Could not write $name.");
+		}
+	}
+}
+
+/* Validate in RAM, verify the flash copy, then retire earlier archives. */
+function cacheSave(string $work): array {
+	$directory = '/boot/logs';
+	$zip = "$work/report.zip";
+	$files = array_map('escapeshellarg', glob("$work/*"));
+	exec('/usr/bin/zip -qj '.escapeshellarg($zip).' '.implode(' ', $files).' 2>&1', $output, $status);
+	if ($status !== 0) {
+		throw new RuntimeException('Unable to create the diagnostics archive.');
+	}
+	exec('/usr/bin/unzip -tqq '.escapeshellarg($zip).' 2>&1', $output, $status);
+	if ($status !== 0) {
+		throw new RuntimeException('Archive validation failed.');
+	}
+	if (!preg_match('~^\S+ /boot ~m', (string) @file_get_contents('/proc/mounts'))) {
+		throw new RuntimeException('The boot device is not mounted.');
+	}
+	if (!is_dir($directory) && !@mkdir($directory, 0755) && !is_dir($directory)) {
+		throw new RuntimeException('Unable to create /boot/logs.');
+	}
+	$target = $directory.'/cache_dirs_diagnostics-'.date('Y-m-d_H-i-s').'.zip';
+	$partial = $directory.'/.'.basename($work).'.part';
+	try {
+		$hash = hash_file('sha256', $zip);
+		if (!$hash || !@copy($zip, $partial) || $hash !== @hash_file('sha256', $partial)) {
+			throw new RuntimeException('Unable to verify the diagnostics copy on the flash drive.');
+		}
+		if (file_exists($target) || !@rename($partial, $target)) {
+			throw new RuntimeException('Unable to save diagnostics. Please retry.');
+		}
+	} finally {
+		if (is_file($partial)) {
+			@unlink($partial);
+		}
+	}
+	$warning = '';
+	foreach (glob($directory.'/cache_dirs_diagnostics-*.zip') ?: [] as $old) {
+		if ($old !== $target && preg_match('/^cache_dirs_diagnostics-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$/D', basename($old)) && !@unlink($old)) {
+			$warning = 'Unable to remove an earlier diagnostics archive.';
+		}
+	}
+	return ['path' => $target, 'warning' => $warning];
+}
+
+$work = null;
+$lock = false;
+$failed = true;
+$statusFile = '/tmp/cache_dirs/diagnostics_last.txt';
+try {
+	$lock = @fopen('/var/lock/cache_dirs_diagnostics.lock', 'c');
+	if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+		throw new RuntimeException('Unable to acquire the diagnostics lock.');
+	}
+	if (!is_dir(dirname($statusFile)) && !@mkdir(dirname($statusFile), 0700)) {
+		throw new RuntimeException('Unable to create the diagnostics status directory.');
+	}
+	if (@file_put_contents($statusFile, '', LOCK_EX) === false) {
+		throw new RuntimeException('Unable to clear diagnostics status.');
+	}
+	$temp = '/tmp/cache_dirs_diagnostics_'.bin2hex(random_bytes(8));
+	if (!@mkdir($temp, 0700)) {
+		throw new RuntimeException('Unable to create the temporary diagnostics directory.');
+	}
+	$work = $temp;
+	cacheCollect($work);
+	$result = cacheSave($work);
+	if (@file_put_contents($statusFile, basename($result['path']), LOCK_EX) === false) {
+		$result['warning'] .= ' Unable to save diagnostics status.';
+	}
+	$failed = false;
+} catch (Throwable $error) {
+	$result = ['error' => $error instanceof RuntimeException ? $error->getMessage() : 'Diagnostics failed.'];
+} finally {
+	if ($work !== null) {
+		foreach (glob("$work/*") ?: [] as $file) {
+			@unlink($file);
+		}
+		@rmdir($work);
+	}
+	if ($lock) {
+		fclose($lock);
+	}
+}
+
+echo implode("\n", array_filter($result))."\n";
+exit($failed ? 1 : 0);
+?>
