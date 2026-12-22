@@ -336,7 +336,7 @@ _(Maximum interval between folder scans)_:
 </span>
 
 :cachedirs_max_interval_plug:
-> Tweaking of the caching interval can be done for slower systems. Default value is 10 seconds, should be alright for most systems.
+> Tweaking of the caching interval can be done for slower systems. Default value is **10** seconds, should be alright for most systems.
 :end
 
 _(Scan Disks Concurrently)_:
@@ -367,22 +367,32 @@ _(Memory Limit)_:
 :end
 
 _(Logging)_:
-: <span class="inline-block">
-  <select name="log" class="cache-dirs-input">
-  <?=mk_option($cfg['log'], "off", _("Disabled"))?>
-  <?=mk_option($cfg['log'], "on", _("Enabled"))?>
-  </select>
+: <span class="cache-logging">
+	<select name="log" class="cache-dirs-input" onchange="toggleLogWarning(this)">
+		<?=mk_option($cfg['log'], "off", _("Disabled"))?>
+		<?=mk_option($cfg['log'], "on", _("Enabled"))?>
+	</select>
+	<span id="cache_log_warning" class="orange-text" <?=$cfg['log'] == 'on' ? '' : 'style="display:none;"'?>>
+		_(Do not leave logging enabled for extended periods)_. _(Log file sizes are not limited)_.
+	</span>
 </span>
 
 :cachedirs_logging_plug:
 > Enables or disables diagnostic logging for Folder Caching.
 >
-> Log files are written to:
+> The following log files are created when logging is enabled:
 >
-> - `/var/log/cache_dirs.log`
-> - `/var/log/cache_dirs_lost_cache.csv`
+> - `/var/log/cache_dirs.log` - General logging and diagnostic messages.
+> - `/var/log/cache_dirs.csv` - Directory scanning statistics.
+> - `/var/log/cache_dirs_lost_cache.csv` - Cache loss and recovery statistics.
 >
-> On Unraid, these log files are stored in memory and are cleared on reboot. They are not automatically rotated, so logging should normally remain disabled and only be enabled when troubleshooting.
+> **View Log** displays the current Cache Dirs log with live updates.
+>
+> **Download Logs** downloads a ZIP archive containing all available Cache Dirs log files.
+>
+> Log files are stored in memory and are removed when logging is disabled or the server is rebooted.
+>
+> **Warning:** Log file sizes are not limited. Only enable logging when troubleshooting and download any required logs before disabling logging.
 :end
 
 _(Advanced Options)_:
@@ -410,6 +420,16 @@ _(Advanced Options)_:
   <input type="submit" name="#apply" value="_(Apply)_"><input type="button" value="_(Done)_" onclick="done()">
 </span>
 </form>
+
+<div class="section-separator">
+	<span class="section-text">_(Troubleshooting)_</span>
+</div>
+
+<div class="cache-troubleshooting">
+	<input type="button" id="cache_view_log" value="_(View Log)_" onclick="openTerminal('log','cache_dirs','cache_dirs.log')" <?=is_file('/var/log/cache_dirs.log') ? '' : 'disabled'?>>
+	<input type="button" id="cache_download_log" value="_(Download Logs)_" onclick="window.location.href='/plugins/<?=CACHE_DIRS_PLUGIN?>/include/download_log.php'" <?=(is_file('/var/log/cache_dirs.log') || is_file('/var/log/cache_dirs.csv') || is_file('/var/log/cache_dirs_lost_cache.csv')) ? '' : 'disabled'?>>
+	<input type="button" value="_(Diagnostics)_">
+</div>
 </div>
 
 <div class="cache-summary">
@@ -464,6 +484,11 @@ function updateAdaptiveSettings() {
 	$('#minDepth')
 		.prop('disabled', !adaptive)
 		.toggleClass('disabled', !adaptive);
+}
+
+/* Display a warning when logging is enabled. */
+function toggleLogWarning(select) {
+	$('#cache_log_warning').toggle(select.value === 'on');
 }
 
 $(function() {

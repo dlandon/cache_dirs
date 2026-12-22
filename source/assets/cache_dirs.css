@@ -61,3 +61,68 @@
 	margin-top: 16px;
 	margin-bottom: 6px;
 }
+
+/* Text Separator */
+.section-separator {
+	display: flex;
+	align-items: center;
+	text-align: center;
+	width: 90%;
+	max-width: 100%;
+	margin: 1em auto;
+}
+
+.section-separator::before,
+.section-separator::after {
+	content: "";
+	flex: 1;
+	height: 2px;
+	background: linear-gradient(to right, transparent, #4da6ff, transparent);
+}
+
+.section-separator .section-text {
+	padding: 0 10px;
+	font-weight: bold;
+	color: #4da6ff;
+	text-shadow: 0 0 3px rgba(77,166,255,0.3);
+	white-space: normal;
+	word-break: break-word;
+}
+
+/* Line-Only Separator */
+.section-line {
+	width: 90%;
+	max-width: 100%;
+	height: 2px;
+	margin: 1em auto;
+	background: linear-gradient(to right, transparent, #4da6ff, transparent);
+}
+
+/* Center troubleshooting buttons with consistent spacing. */
+.cache-troubleshooting {
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 12px;
+	margin: 0;
+}
+
+.cache-troubleshooting input[type="button"] {
+	margin: 0;
+}
+
+/* Align the logging warning alongside the dropdown. */
+.cache-logging {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.cache-logging select {
+	flex-shrink: 0;
+}
+
+#cache_log_warning {
+	line-height: 1.4;
+}
