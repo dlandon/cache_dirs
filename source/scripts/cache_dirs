@@ -137,9 +137,14 @@
 #
 # Version 2.3.4  Select pools by name independently of array folders. Refresh pool folders on each scan.
 #                Apply folder exclusions to selected pools and limit -u to array folder names.
+#
+# Version 2.3.5  Use the plugin diagnostics script for the -L option.
+#                Remove legacy diagnostics collection and exclude the system log.
+#                Save diagnostics archives in /boot/logs and update command-line help.
+#                Restore the original VFS cache pressure on shutdown unless changed externally.
 # dlandon
 ####################################################################################
-version=2.3.4
+version=2.3.5
 
 program_name=$(basename "$0")
 arg_count=$#
@@ -513,15 +518,101 @@ if (( do_print_file_counts == 1 )) ; then
   exit 0
 fi
 
+#
 # We need to use it with -KILL
+#
 killtree() {
   local _pid=$1
   local _sig=${2:--TERM}
-  kill -stop ${_pid} # needed to stop quickly forking parent from producing children between child killing and parent killing
+  kill -s STOP "$_pid"
+
+  # needed to stop quickly forking parent from producing children between child killing and parent killing
   for _child in $(ps -o pid --no-headers --ppid ${_pid}); do
     killtree ${_child} ${_sig}
   done
   kill ${_sig} ${_pid}
+}
+
+pressure_file=/proc/sys/vm/vfs_cache_pressure
+pressure_state=/var/run/cache_dirs.pressure
+
+# Restore the original cache pressure unless changed externally.
+restore_pressure() {
+	local owner original applied current
+	local rc=0
+
+	if [[ -f "$pressure_state" ]]; then
+		if ! read -r owner original applied < "$pressure_state" ||
+			[[ ! "$owner" =~ ^[0-9]+$ || ! "$original" =~ ^[0-9]+$ || ! "$applied" =~ ^[0-9]+$ ]]; then
+			rc=1
+		elif [[ -z "$1" || "$owner" == "$1" ]]; then
+			if ! read -r current < "$pressure_file"; then
+				rc=1
+			elif [[ "$current" != "$applied" ]]; then
+				log "Leaving externally changed cache_pressure=$current"
+			elif printf '%s\n' "$original" > "$pressure_file"; then
+				log "Restored cache_pressure=$original"
+			else
+				rc=1
+			fi
+
+			if (( rc == 0 )); then
+				rm -f "$pressure_state" || rc=1
+			fi
+		fi
+	fi
+
+	return "$rc"
+}
+
+#
+# Serialize cache pressure changes during startup and shutdown.
+#
+manage_pressure() {
+	local action="$1" pid="$2" original requested active
+	local rc=0
+
+	{
+		if ! flock -x 9; then
+			rc=1
+		elif [[ "$action" == start ]]; then
+			# Recover an interrupted run before saving the original value.
+			if read -r active < "$lockfile" && [[ "$active" == "$pid" || "$active" == "$$" ]]; then
+				requested=$cache_pressure
+
+				# Remove leading zeros.
+				while [[ "$requested" == 0?* ]]; do
+					requested=${requested#0}
+				done
+
+				if ! restore_pressure "" || ! read -r original < "$pressure_file"; then
+					rc=1
+				elif [[ "$original" != "$requested" ]]; then
+					# Save the original value before changing cache pressure.
+					if printf '%s %s %s\n' "$pid" "$original" "$requested" > "$pressure_state.tmp" &&
+						mv -f "$pressure_state.tmp" "$pressure_state"; then
+						if printf '%s\n' "$requested" > "$pressure_file"; then
+							log "Setting cache_pressure=$requested (previously $original)"
+						else
+							rm -f "$pressure_state"
+							rc=1
+						fi
+					else
+						rm -f "$pressure_state.tmp"
+						rc=1
+					fi
+				fi
+			fi
+		else
+			restore_pressure "$pid" || rc=1
+		fi
+	} 9>"$pressure_state.lock" || rc=1
+
+	if (( rc != 0 )); then
+		syslogerror "Unable to manage vm.vfs_cache_pressure during $action"
+	fi
+
+	return "$rc"
 }
 
 lockfile="/var/lock/cache_dirs.LCK"
@@ -551,8 +642,10 @@ if [ -f "${lockfile}" ] ; then
       # Sleep 1 because it means we will get log info if slow find processes isn't running
       sleep 1;
       killtree "$lock_pid" -KILL
+      manage_pressure stop "$lock_pid"
+      rc=$?
       echo "Stopped"
-      exit 0
+      exit "$rc"
     else
       echo "$program_name is already running [${lock_pid}]"
       exit 2
@@ -577,12 +670,11 @@ else
   log "No Memory ulimit applied"
 fi
 
-# validate the cache pressure
-cc="$(echo $cache_pressure | sed 's/[0-9]//g')"
-if [ ! -z "$cc" ] ; then
-  echo "error: cache_pressure must be numeric." >&2
-  usage >&2
-  exit 2
+# Validate the cache pressure.
+if [[ ! "$cache_pressure" =~ ^[0-9]+$ ]]; then
+	echo "error: cache_pressure must be numeric." >&2
+	usage >&2
+	exit 2
 fi
 
 # validate the min number of seconds
@@ -629,9 +721,6 @@ shift $((OPTIND - 1))
 # start out in the middle of the range allowed
 #num_seconds=$((( $max_seconds + $min_seconds ) / 2 ))
 num_seconds=$max_seconds
-
-log "Setting cache_pressure=$cache_pressure"
-sysctl vm.vfs_cache_pressure=$cache_pressure >/dev/null 2>&1
 
 # Keep samples in the scan process so each call sees the previous counters.
 previous_disk_io_sample=""
@@ -1064,7 +1153,15 @@ next_sleep_duration=0
 
 declare -A files_at_depth_map
 
+declare -A files_at_depth_map
+
 {
+  # Restore cache pressure when the scanner exits normally.
+  trap 'manage_pressure stop "$BASHPID"' EXIT
+
+  # Save and apply the configured cache pressure.
+  manage_pressure start "$BASHPID"
+
   while [ -f "$lockfile" ]
   do
     if [ "$suspend_during_mover" = "yes" ] ; then
@@ -1354,10 +1451,20 @@ declare -A files_at_depth_map
 # to get it to stop, type: rm /var/lock/cache_dirs.LCK
 
 background_pid=$!
-echo $background_pid > "${lockfile}"
+
+# Atomically replace the startup PID with the scanner PID.
+if ! printf '%s\n' "$background_pid" > "${lockfile}.$$" ||
+	! mv -f "${lockfile}.$$" "$lockfile"; then
+	syslogerror "Unable to update the cache_dirs lock file"
+	rm -f "${lockfile}.$$" "$lockfile"
+	killtree "$background_pid" -KILL 2>/dev/null
+	manage_pressure stop "$background_pid"
+	exit 1
+fi
+
 if [ $background = "no" ] ; then
   # only way to get here is to remove the lock file or kill the background process shell with the while loop
-  trap "syslog '$program_name process $background_pid was terminated via trap'; rm -f $lockfile; killtree $background_pid -KILL 2>/dev/null; exit" INT TERM EXIT
+  trap "syslog '$program_name process $background_pid was terminated via trap'; rm -f $lockfile; killtree $background_pid -KILL 2>/dev/null; manage_pressure stop $background_pid; exit" INT TERM EXIT
   wait
   syslog "Stopped"
 else

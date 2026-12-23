@@ -170,17 +170,15 @@ _(Directory Cache Pressure)_:
 :cachedirs_pressure_plug:
 > Controls how aggressively Linux reclaims cached directory information from memory.
 >
-> The default value of **10** is recommended for most systems.
+> The Cache Dirs default value of **10** is recommended for most systems.
 >
 > If your disks spin up frequently or the cache_dirs log reports repeated cache misses, try lowering this value to **1**.
 >
 > If your system runs low on memory, increase the value to allow Linux to reclaim cached directories more aggressively.
 >
-> **Warning:** Setting the value to **0** prevents Linux from reclaiming cached directory information. On systems with insufficient memory this can lead to memory exhaustion and system instability.
+> **Warning:** Setting the value to **0** prevents Linux from reclaiming cached directory information under memory pressure. On systems with insufficient memory this can lead to memory exhaustion and system instability.
 >
-> This setting is not restored when cache_dirs stops. To restore the Linux default, run:
->
-> `sysctl vm.vfs_cache_pressure=100`
+> Cache Dirs saves the current system value at startup and restores it when stopped, unless another application or the user has changed it while Cache Dirs was running.
 >
 > See the Linux kernel documentation for additional information.
 :end
