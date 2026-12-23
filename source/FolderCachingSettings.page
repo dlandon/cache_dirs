@@ -201,20 +201,6 @@ _(Suspend During Mover)_:
 > **Yes** is recommended when using Fixed mode to minimize disk activity while the Mover is relocating files.
 :end
 
-_(Scan User Shares (/mnt/user))_:
-: <span class="inline-block">
-  <select name="shares" class="narrow">
-  <?=mk_option($cfg['shares'], "", _("No"))?>
-  <?=mk_option($cfg['shares'], "-u", _("Yes"))?>
-  </select>
-</span>
-
-:cachedirs_shares_plug:
-> Also scan selected array folders through the User Share file system (`/mnt/user`). A matching share may include content on SSDs or pools excluded from direct scanning.
->
-> This additional scan can increase CPU and memory usage. Leave this setting at **No** unless browsing User Shares causes unexpected disk spin-ups.
-:end
-
 _(Scan Mode)_:
 : <span class="inline-block">
   <select id="adaptive" name="adaptive" class="cache-dirs-input">
@@ -349,8 +335,6 @@ _(Scan Disks Concurrently)_:
 > Scans each disk concurrently to reduce the time required to build or maintain the directory cache.
 >
 > When enabled, directory scans complete faster but may increase CPU and disk activity.
->
-> If User Shares are also scanned, the User Shares scan runs after the individual disk scans have completed.
 :end
 
 _(Memory Limit)_:
@@ -457,8 +441,6 @@ if (preg_match('/^cache_dirs_diagnostics-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zi
 	<?endif; ?>
 
 	<div><strong><?=_("Maximum Depth")?>:</strong> <?=($cfg['depth'] ?: _("Unlimited"))?></div>
-
-	<div><strong><?=_("Scan User Shares")?>:</strong> <?=$cfg['shares'] ? _("Yes") : _("No")?></div>
 
 	<div><strong><?=_("Suspend During Mover")?>:</strong> <?=$cfg['suspend'] ? _("No") : _("Yes")?></div>
 

@@ -35,7 +35,7 @@ read_cache_dirs_settings() {
 				key="${BASH_REMATCH[1]}"
 				value="${BASH_REMATCH[2]}"
 				case "$key" in
-					service|cachePressure|suspend|shares|include|poolInclude|adaptive|minDepth|depth|diskIdleTimer|scanTimeoutIdle|scanTimeoutBusy|scanTimeoutStable|minimum|maximum|multithreaded|ulimit|log|other)
+					service|cachePressure|suspend|include|poolInclude|adaptive|minDepth|depth|diskIdleTimer|scanTimeoutIdle|scanTimeoutBusy|scanTimeoutStable|minimum|maximum|multithreaded|ulimit|log|other)
 						settings["$key"]="$value" ;;
 				esac
 			fi
@@ -146,7 +146,6 @@ start_cache_dirs() {
 			# Rebuild arguments from the saved settings, including on upgrade.
 			#
 			[[ "${settings[suspend]}" == "-S" ]] && args+=(-S)
-			[[ "${settings[shares]}" == "-u" ]] && args+=(-u)
 			[[ "${settings[multithreaded]}" == "-T" ]] && args+=(-T)
 			[[ -n "${settings[log]}" ]] && args+=(-l "${settings[log]}")
 

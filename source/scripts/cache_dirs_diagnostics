@@ -64,7 +64,7 @@ function cacheCollect(string $work): void {
 	$reports['processes.txt'] = cacheProcesses();
 
 	/* Limit the configuration report to known settings. */
-	$keys = explode(' ', 'service cachePressure suspend shares include poolInclude adaptive minDepth depth diskIdleTimer scanTimeoutIdle scanTimeoutBusy scanTimeoutStable minimum maximum multithreaded ulimit log other options');
+	$keys = explode(' ', 'service cachePressure suspend include poolInclude adaptive minDepth depth diskIdleTimer scanTimeoutIdle scanTimeoutBusy scanTimeoutStable minimum maximum multithreaded ulimit log other options');
 	$cfg = [];
 	foreach ([$plugin.'/default.cfg', '/boot/config/plugins/dynamix.cache.dirs/dynamix.cache.dirs.cfg'] as $file) {
 		if (is_file($file)) {
