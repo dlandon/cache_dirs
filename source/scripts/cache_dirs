@@ -182,7 +182,7 @@ usage() {
   echo "Diagnostics, log:"
   echo " -z       =   concise log (log run criteria on one line)"
   echo " -P       =   compute files in each share and exit. Can be used with maxdepth -d param, and include -i and exclude -e."
-  echo " -L       =   generate diagnostics zip-file and exit"
+  echo " -L       =   generate diagnostics archive in /boot/logs and exit"
   echo " -T       =   disable multithreaded scan of disks"
   echo " -q       =   terminate any background instance of cache_dirs"
   echo ""
@@ -317,22 +317,6 @@ logCsvHeader() {
   fi
 }
 
-run_diagnostics() {
-  echo "################## PS #######################"
-  psCommand="ps -e x -o ppid,pid,pgid,%cpu,%mem,tty,vsz,rss,etime,cputime,rgroup,ni,fname,args"
-  $psCommand | head -1
-  $psCommand | grep "cache_dirs\|find\|wc"
-  echo "################## PSTREE #######################"
-  pstree -p | grep -2 cache_dirs
-  echo "################## TOP #######################"
-  top -b -n1 | head -20
-  echo "################## MEMORY #######################"
-  free -m
-  echo "################## unRAID Version #######################"
-  cat /proc/version
-  head -1 /boot/changes.txt
-}
-
 while getopts "a:p:m:M:c:C:d:D:i:R:e:h:l:FszBbwuvVhqSc:U:t:W:X:Y:Z:LTP" opt; do
   case $opt in
   m ) min_seconds=$OPTARG ;;
@@ -393,13 +377,7 @@ while getopts "a:p:m:M:c:C:d:D:i:R:e:h:l:FszBbwuvVhqSc:U:t:W:X:Y:Z:LTP" opt; do
     esac
     ;;
   L )
-    run_diagnostics | tee cache_dirs_diagnostics_processes.log
-    [ -f cache_dirs_diagnostics.zip ] && rm cache_dirs_diagnostics.zip
-    zip -j cache_dirs_diagnostics.zip cache_dirs_diagnostics_processes.log /var/log/syslog /var/log/cache_dirs*
-    rm cache_dirs_diagnostics_processes.log
-    echo
-    echo "Generated cache_dirs_diagnostics.zip"
-    exit 0
+    exec /usr/bin/php /usr/local/emhttp/plugins/dynamix.cache.dirs/scripts/cache_dirs_diagnostics
     ;;
   P ) do_print_file_counts=1 ;;
   T ) multithreaded_scan=0 ;;
