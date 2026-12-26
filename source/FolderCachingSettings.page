@@ -410,7 +410,7 @@ _(Advanced Options)_:
 <form name="cache_diagnostics" method="POST" action="/update.php" target="progressFrame" class="cache-troubleshooting">
 	<input type="hidden" name="#command" value="/plugins/<?=CACHE_DIRS_PLUGIN?>/scripts/cache_dirs_diagnostics">
 	<input type="button" id="cache_view_log" value="_(View Log)_" onclick="openTerminal('log','cache_dirs','cache_dirs.log')" <?=is_file('/var/log/cache_dirs.log') ? '' : 'disabled'?>>
-	<input type="button" id="cache_download_log" value="_(Download Logs)_" onclick="window.location.href='/plugins/<?=CACHE_DIRS_PLUGIN?>/include/download_log.php'" <?=(is_file('/var/log/cache_dirs.log') || is_file('/var/log/cache_dirs.csv') || is_file('/var/log/cache_dirs_lost_cache.csv')) ? '' : 'disabled'?>>
+	<input type="button" id="cache_download_log" value="_(Download Logs)_" onclick="downloadCacheLogs(this)" <?=(is_file('/var/log/cache_dirs.log') || is_file('/var/log/cache_dirs.csv') || is_file('/var/log/cache_dirs_lost_cache.csv')) ? '' : 'disabled'?>>
 	<input type="submit" id="cache_diagnostics" value="_(Diagnostics)_">
 </form>
 
@@ -462,6 +462,21 @@ if (preg_match('/^cache_dirs_diagnostics-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zi
 </div>
 
 <script>
+function downloadCacheLogs(button) {
+	const label = button.value;
+
+	button.value = 'Downloading...';
+	button.disabled = true;
+
+	/* Restore the original label after giving the browser time to start the download. */
+	setTimeout(() => {
+		button.value = label;
+		button.disabled = false;
+	}, 4000);
+
+	window.location.href = '/plugins/<?=CACHE_DIRS_PLUGIN?>/include/download_log.php';
+}
+
 function prepareCache(form) {
 	/* Send each selection as a comma-separated setting, including empty lists. */
 	const folders = form.querySelector('#s1');
