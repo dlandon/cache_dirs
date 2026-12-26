@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026.12.26
+
+### New Features
+
+- Add a Troubleshooting section with live log viewing and ZIP download of Cache Dirs logs.
+- Add a logging warning to alert users that log file sizes are not limited.
+- Add diagnostics collection for configuration, versions, mounts, processes, memory statistics, and available logs.
+- Save diagnostics archives to `/boot/logs/` and display their location for support requests.
+
+### Fixes
+
+- Restore the original VFS cache pressure when Cache Dirs stops unless changed externally.
+- Correct directory scanner suspension and validate the mover process ID before suspending scanning.
+- Correct CSV log headers and prevent duplicate headers after restarts.
+- Improve shutdown handling, process termination, and lock file cleanup.
+- Prevent race conditions when updating the scanner PID file.
+
+### Improvements
+
+- Standardize diagnostics collection between the GUI and command line (`cache_dirs -L`).
+- Verify new diagnostics archives before removing previous archives.
+- Exclude the system log from diagnostics to better protect user privacy.
+- Simplify startup logging and report user share scanning and directory exclusions.
+- Reduce CPU usage sampling and logging overhead.
+- Update Help for logging, log retention, and automatic cache pressure restoration.
+- Clean up script formatting, remove unused variables, and resolve ShellCheck errors and warnings.
+
+### Changes
+
+- Remove the Scan User Shares (`/mnt/user`) setting to reduce unnecessary directory scanning and CPU overhead.
+- Retain optional user share scanning through the `-u` parameter in Advanced Options.
+- Use comma-separated CSV log files with `YYYY-MM-DD` date formatting for improved spreadsheet compatibility.
+- Update `cache_dirs` to version 2.3.5.
+
 ## 2026.12.21
 
 ### Fixes and Improvements
