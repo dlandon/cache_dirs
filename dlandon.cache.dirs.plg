@@ -2,13 +2,13 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name		"dynamix.cache.dirs">
 <!ENTITY author		"dlandon">
-<!ENTITY version	"2026.12.21">
+<!ENTITY version	"2026.12.26">
 <!ENTITY launch		"Settings/FolderCachingSettings">
 <!ENTITY gitURL		"https://raw.githubusercontent.com/&author;/cache_dirs/master">
 <!ENTITY pluginURL	"&gitURL;/&author;.cache.dirs.plg">
 <!ENTITY source		"/boot/config/plugins/&name;/&name;">
 <!ENTITY supportURL	"https://forums.unraid.net/topic/4351-cache_dirs-an-attempt-to-keep-directory-entries-in-ram-to-prevent-disk-spin-up/">
-<!ENTITY MD5		"2620f0ac6f06b165e8ddf00e04e3e97e">
+<!ENTITY MD5		"255e0b4ab23e92cfcd9f0d3676ce2d94">
 ]>
 
 <PLUGIN	name="&name;"
@@ -22,6 +22,32 @@
 <CHANGES>
 ##&name;
 ###&version;
+- Fix: Restore the original VFS cache pressure when Cache Dirs stops unless changed externally.
+- Fix: Correct process suspension when stopping the directory scanner.
+- Fix: Correct CSV log headers and prevent duplicate headers when restarting Cache Dirs.
+- Fix: Improve foreground shutdown handling, process termination, and lock file cleanup.
+- Fix: Validate the mover process ID before suspending directory scanning.
+- Add: Troubleshooting section with live log viewing and ZIP download of Cache Dirs logs.
+- Add: Warning when logging is enabled because log file sizes are not limited.
+- Add: Diagnostics button to collect Cache Dirs configuration, versions, mount information, process details, memory statistics, and available logs.
+- Add: Save the diagnostics ZIP archive to /boot/logs/ and display its location for support requests.
+- Improve: Update Logging Help to describe log files and retention.
+- Improve: Verify the new diagnostics archive before removing previous archives.
+- Improve: Use the same diagnostics collection for the GUI and cache_dirs -L command.
+- Improve: Exclude the system log from command-line diagnostics to better protect user privacy.
+- Improve: Prevent race conditions when updating the scanner PID file.
+- Improve: Update Cache Pressure Help to explain automatic restoration.
+- Improve: Report user share scanning and directory exclusions in startup logging.
+- Improve: Simplify startup logging and eliminate redundant information.
+- Improve: Reduce CPU usage sampling and logging overhead.
+- Improve: Clean up script formatting, remove unused variables, and resolve ShellCheck errors and warnings.
+- Change: Remove the Scan User Shares (/mnt/user) setting to avoid unnecessary directory scanning and CPU overhead.
+- Change: Retain optional User Share scanning through the -u parameter in Advanced Options.
+- Change: Save command-line diagnostics archives in /boot/logs.
+- Change: Update cache_dirs to version 2.3.5.
+- Change: Use comma-separated CSV log files with YYYY-MM-DD date formatting for improved spreadsheet compatibility.
+
+###2026.12.21
 - Fix: Prevent pressing Enter in Settings input fields from inadvertently restoring defaults.
 - Change: The Support URL has been changed to the cache_dirs post in the Unraid Forums rather that the Dynamix - V6 Plugins post.
 
@@ -72,7 +98,7 @@
 ###2025.01.28
 - Fix: Change some variables to constants that shouldn't be variables.
 - Fix: Code changes for reliability and robustness.
-- Fix: Logging issue in the cache_dirs script that delininated a share name with spaces incorrectly.
+- Fix: Logging issue in the cache_dirs script that deliniated a share name with spaces incorrectly.
 
 ###2024.04.26
 - Rem: Remove exclude shares option from the UI.  It is still implemented in the cache_dirs script.
@@ -199,7 +225,7 @@
 - fixed failed download of cache_dirs upon reboot
 
 ###2014.11.28
-- initial release for unRAID v6
+- initial release for Unraid v6
 </CHANGES>
 
 <!--
